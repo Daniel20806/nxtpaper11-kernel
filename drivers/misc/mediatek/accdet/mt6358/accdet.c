@@ -121,7 +121,7 @@ static struct workqueue_struct *dis_micbias_workqueue;
 /* when  accdet irq issued, queue work: accdet_work work */
 static struct work_struct accdet_work;
 static struct workqueue_struct *accdet_workqueue;
-#ifdef CONFIG_ACCDET_EINT_IRQ
+#if defined(CONFIG_ACCDET_EINT_IRQ) || defined(CONFIG_ACCDET_EINT)
 /* when  eint issued, queue work: eint_work */
 static struct work_struct eint_work;
 static struct workqueue_struct *eint_workqueue;
@@ -195,7 +195,7 @@ static void accdet_init_once(void);
 static inline void accdet_init(void);
 static void send_accdet_status_event(u32 cable_type, u32 status);
 #if defined CONFIG_ACCDET_EINT_IRQ || defined CONFIG_ACCDET_EINT
-static u32 moisture_detect(void);
+static u32 __maybe_unused moisture_detect(void);
 #endif
 static inline void check_cable_type(void);
 
@@ -1599,7 +1599,7 @@ static int pmic_eint_queue_work(int eintID)
 	return ret;
 }
 #endif /* end of #ifdef CONFIG_ACCDET_EINT_IRQ */
-static u32 moisture_detect(void)
+static u32 __maybe_unused moisture_detect(void)
 {
 	u32 moisture_vol = 0;
 	u32 tmp_1, tmp_2, tmp_3;
@@ -2462,11 +2462,11 @@ int mt_accdet_probe(struct platform_device *dev)
 
 #ifdef CONFIG_ACCDET_EINT
 err_eint_setup:
-#ifdef CONFIG_ACCDET_EINT_IRQ
+#if defined(CONFIG_ACCDET_EINT_IRQ) || defined(CONFIG_ACCDET_EINT)
 	destroy_workqueue(eint_workqueue);
 #endif
 #endif
-#ifdef CONFIG_ACCDET_EINT_IRQ
+#if defined(CONFIG_ACCDET_EINT_IRQ) || defined(CONFIG_ACCDET_EINT)
 err_create_workqueue:
 #endif
 	destroy_workqueue(dis_micbias_workqueue);
@@ -2494,7 +2494,7 @@ void mt_accdet_remove(void)
 	pr_debug("%s enter!\n", __func__);
 
 	/* cancel_delayed_work(&accdet_work); */
-#ifdef CONFIG_ACCDET_EINT_IRQ
+#if defined(CONFIG_ACCDET_EINT_IRQ) || defined(CONFIG_ACCDET_EINT)
 	destroy_workqueue(eint_workqueue);
 #endif
 	destroy_workqueue(dis_micbias_workqueue);

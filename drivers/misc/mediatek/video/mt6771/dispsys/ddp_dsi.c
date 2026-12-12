@@ -3286,6 +3286,14 @@ static void lcm1_set_reset_pin(UINT32 value)
 		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCM1_RST_OUT0);
 }
 
+static void tct_lcm_set_reset_pin(UINT32 value)
+{
+	if (value)
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCM_RST_OUT1);
+	else
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCM_RST_OUT0);
+}
+
 static void lcm1_set_te_pin(void)
 {
 	disp_dts_gpio_select_state(DTS_GPIO_STATE_TE1_MODE_TE);
@@ -3432,6 +3440,14 @@ long lcd_enp_bias_setting(unsigned int value)
 	return ret;
 }
 
+long lcd_iovcc_bias_setting(unsigned int value)
+{
+	if (value)
+		return disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_IOVCC_EN1);
+	else
+		return disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_IOVCC_EN0);
+}
+
 int ddp_dsi_set_lcm_utils(enum DISP_MODULE_ENUM module,
 			  struct LCM_DRIVER *lcm_drv)
 {
@@ -3516,7 +3532,9 @@ int ddp_dsi_set_lcm_utils(enum DISP_MODULE_ENUM module,
 	utils->set_gpio_pull_enable = (int (*)(unsigned int, unsigned char))
 							mt_set_gpio_pull_enable;
 #else
+	utils->set_reset_pin = tct_lcm_set_reset_pin;
 	utils->set_gpio_lcd_enp_bias = lcd_enp_bias_setting;
+	utils->set_gpio_lcd_iovcc_bias = lcd_iovcc_bias_setting;
 #endif
 #endif
 

@@ -6,6 +6,14 @@ config MTK_ACCDET
 	  say Y.
 	  If unsure, say N.
 
+config ACCDET_EINT
+	bool "MediaTek ACCDET AP EINT"
+	help
+	  ACCDET External EINT(AP) support for MediaTek SOC
+	  If you want to use MediaTek ACCDET EINT from AP,
+	  say Y.
+	  If unsure, say N.
+
 config ACCDET_EINT_IRQ
 	bool "MediaTek ACCDET PMIC EINT"
 	help

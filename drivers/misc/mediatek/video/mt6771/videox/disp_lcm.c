@@ -1401,6 +1401,25 @@ int disp_lcm_suspend(struct disp_lcm_handle *plcm)
 	return -1;
 }
 
+int disp_lcm_post_suspend(struct disp_lcm_handle *plcm)
+{
+	struct LCM_DRIVER *lcm_drv = NULL;
+
+	DISPFUNC();
+	if (_is_lcm_inited(plcm)) {
+		lcm_drv = plcm->drv;
+		if (lcm_drv->post_suspend)
+			lcm_drv->post_suspend();
+
+		if (lcm_drv->suspend_power)
+			lcm_drv->suspend_power();
+
+		return 0;
+	}
+	DISPPR_ERROR("lcm_drv is null\n");
+	return -1;
+}
+
 int disp_lcm_resume(struct disp_lcm_handle *plcm)
 {
 	struct LCM_DRIVER *lcm_drv = NULL;

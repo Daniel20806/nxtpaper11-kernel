@@ -17,6 +17,15 @@ enum LCM_DSI_MODE_CON lcm_dsi_mode;
 #define LCD_HW_ID_STATUS_ERROR  0x03
 
 struct LCM_DRIVER *lcm_driver_list[] = {
+#if defined(ETERNALS11_FT8205_XY_INX_FHD_DSI_VDO)
+	&eternals11_ft8205_xy_inx_fhd_dsi_vdo_lcm_drv,
+#endif
+#if defined(ETERNALS11_HX83102J_ZS_INX_FHD_DSI_VDO)
+	&eternals11_hx83102j_zs_inx_fhd_dsi_vdo_lcm_drv,
+#endif
+#if defined(ETERNALS11_ICNL9951R_ZS_INX_FHD_DSI_VDO)
+	&eternals11_icnl9951r_zs_inx_fhd_dsi_vdo_lcm_drv,
+#endif
 #if defined(HX83102P_WXGA_VDO_INCELL_BOE)
 	&hx83102p_wxga_vdo_incell_boe_lcm_drv,
 #endif

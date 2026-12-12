@@ -118,6 +118,37 @@ int display_bias_disable(void)
 }
 EXPORT_SYMBOL(display_bias_disable);
 
+int tct_display_bias_set_vol(int min_uv, int max_uv)
+{
+	int ret = 0;
+	int retval = 0;
+
+	display_bias_regulator_init();
+
+	ret = regulator_set_voltage(disp_bias_pos, min_uv, max_uv);
+	if (ret < 0)
+		pr_info("set voltage disp_bias_pos fail, ret = %d\n", ret);
+	retval |= ret;
+
+	ret = regulator_set_voltage(disp_bias_neg, min_uv, max_uv);
+	if (ret < 0)
+		pr_info("set voltage disp_bias_neg fail, ret = %d\n", ret);
+	retval |= ret;
+
+	ret = regulator_enable(disp_bias_pos);
+	if (ret < 0)
+		pr_info("enable regulator disp_bias_pos fail, ret = %d\n", ret);
+	retval |= ret;
+
+	ret = regulator_enable(disp_bias_neg);
+	if (ret < 0)
+		pr_info("enable regulator disp_bias_neg fail, ret = %d\n", ret);
+	retval |= ret;
+
+	return retval;
+}
+EXPORT_SYMBOL(tct_display_bias_set_vol);
+
 #else
 int display_bias_regulator_init(void)
 {
@@ -142,5 +173,11 @@ int display_bias_disable(void)
 	return 0;
 }
 EXPORT_SYMBOL(display_bias_disable);
+
+int tct_display_bias_set_vol(int min_uv, int max_uv)
+{
+	return 0;
+}
+EXPORT_SYMBOL(tct_display_bias_set_vol);
 #endif
 

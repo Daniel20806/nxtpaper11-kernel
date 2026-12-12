@@ -16,6 +16,8 @@ static const char *this_state_name[DTS_GPIO_STATE_MAX] = {
 	"lcm_rst_out1_gpio",
 	"lcm1_rst_out0_gpio",
 	"lcm1_rst_out1_gpio",
+	"lcd_iovcc_en0_gpio",
+	"lcd_iovcc_en1_gpio",
 	"lcd_bias_enp0_gpio",
 	"lcd_bias_enp1_gpio"
 };
