@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * TCL NXTPAPER 11 (eternals_11 / MT8788 / MT6771) base device tree.
+ *
+ * Includes the SoC/PMIC base tree (mt6771.dts -> mt6358.dtsi, mt6370.dtsi,
+ * mt6370_pd.dtsi, cust_mt6771_msdc.dtsi) and applies only the exact board-level
+ * deltas verified against work/stock_base.dts so that stock_dtbo.img overlays
+ * apply cleanly with zero semantic divergence.
+ */
+
+#include "mt6771.dts"
+
+/ {
+	camera_af_hw_node: camera_af_hw_node {
+		compatible = "mediatek,camera_af_lens";
+	};
+
+	gse_1: gse_1 {
+		compatible = "mediatek, gse_1-eint";
+	};
+
+	hall_1: hall_1 {
+		compatible = "mediatek,hall_switch_1";
+		hall-gpio = <&pio 9 0>;
+	};
+
+	hall_2: hall_2 {
+		compatible = "mediatek,hall_switch_2";
+		hall-gpio = <&pio 6 0>;
+	};
+
+	psensor: psensor {
+		compatible = "mediatek,psensor";
+	};
+
+	dbmdx: dbmdx {
+	};
+
+	dbmdx-snd-soc-platform {
+		compatible = "dspg,dbmdx-snd-soc-platform";
+	};
+
+	snd-dbmdx-mach-drv {
+		compatible = "dspg,snd-dbmdx-mach-drv";
+	};
+};
+
+&als {
+	compatible = "mediatek, als-eint";
+};
+
+/*
+ * Stock eternals_11 provides battery0_profile_t0..t4 via stock_dtbo.img
+ * rather than the base DTB; remove the generic mt6771_battery_table entries
+ * to match stock_base.dts byte-for-byte.
+ */
+&bat_gm30 {
+	/delete-property/ battery0_profile_t0;
+	/delete-property/ battery0_profile_t0_num;
+	/delete-property/ battery0_profile_t1;
+	/delete-property/ battery0_profile_t1_num;
+	/delete-property/ battery0_profile_t2;
+	/delete-property/ battery0_profile_t2_num;
+	/delete-property/ battery0_profile_t3;
+	/delete-property/ battery0_profile_t3_num;
+	/delete-property/ battery0_profile_t4;
+	/delete-property/ battery0_profile_t4_num;
+};
+
+/*
+ * Match stock_base.dts /charger flags (PE3/PE4/12V TA disabled in base DTB).
+ */
+&charger {
+	/delete-property/ enable_pe_3;
+	/delete-property/ enable_pe_4;
+	/delete-property/ ta_12v_support;
+};
