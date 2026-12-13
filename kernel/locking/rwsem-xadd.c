@@ -96,6 +96,7 @@ void __init_rwsem(struct rw_semaphore *sem, const char *name,
 #ifdef CONFIG_MTK_TASK_TURBO
 	sem->turbo_owner = NULL;
 #endif
+	memset(sem->__tcl_abi_pad, 0, sizeof(sem->__tcl_abi_pad));
 }
 
 EXPORT_SYMBOL(__init_rwsem);

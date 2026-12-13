@@ -33,3 +33,7 @@ struct load_info {
 };
 
 extern int mod_verify_sig(const void *mod, struct load_info *info);
+#ifdef CONFIG_MODVERSIONS
+extern bool tcl_vendor_crc_whitelisted(const char *modname,
+				       const char *symname, u32 mod_crc);
+#endif

@@ -1314,6 +1314,13 @@ static int check_version(const struct load_info *info,
 			crcval = *crc;
 		if (versions[i].crc == crcval)
 			return 1;
+		if (tcl_vendor_crc_whitelisted(info->name, symname,
+					       (u32)versions[i].crc)) {
+			pr_info("%s: accept stock ABI CRC for %s (%#08x vs %#08x)\n",
+				info->name, symname,
+				(u32)versions[i].crc, crcval);
+			return 1;
+		}
 		pr_debug("Found checksum %X vs module %lX\n",
 			 crcval, versions[i].crc);
 		goto bad_version;

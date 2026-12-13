@@ -44,6 +44,7 @@ __mutex_init(struct mutex *lock, const char *name, struct lock_class_key *key)
 #ifdef CONFIG_MUTEX_SPIN_ON_OWNER
 	osq_lock_init(&lock->osq);
 #endif
+	lock->__tcl_abi_pad = 0;
 
 	debug_mutex_init(lock, name, key);
 }

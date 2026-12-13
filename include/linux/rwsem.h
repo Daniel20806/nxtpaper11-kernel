@@ -42,6 +42,8 @@ struct rw_semaphore {
 #ifdef CONFIG_MTK_TASK_TURBO
 	struct task_struct *turbo_owner;
 #endif
+	/* ABI padding (+32 B) to match stock TCL UX/IPEL rw_semaphore layout (80 B) */
+	u64 __tcl_abi_pad[4];
 #ifdef CONFIG_DEBUG_LOCK_ALLOC
 	struct lockdep_map	dep_map;
 #endif
@@ -97,11 +99,18 @@ static inline int rwsem_is_locked(struct rw_semaphore *sem)
 #define __RWSEM_TURBO_OWNER_INIT(lock_name)
 #endif
 
+#ifndef CONFIG_RWSEM_GENERIC_SPINLOCK
+#define __RWSEM_TCL_ABI_INIT , .__tcl_abi_pad = { 0, 0, 0, 0 }
+#else
+#define __RWSEM_TCL_ABI_INIT
+#endif
+
 #define __RWSEM_INITIALIZER(name)				\
 	{ __RWSEM_INIT_COUNT(name),				\
 	  .wait_list = LIST_HEAD_INIT((name).wait_list),	\
 	  .wait_lock = __RAW_SPIN_LOCK_UNLOCKED(name.wait_lock)	\
 	  __RWSEM_OPT_INIT(name)				\
+	  __RWSEM_TCL_ABI_INIT					\
 	  __RWSEM_DEP_MAP_INIT(name),				\
 	  __RWSEM_TURBO_OWNER_INIT(name)}
 
