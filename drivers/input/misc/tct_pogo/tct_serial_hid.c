@@ -1,18 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * TCL NXTPAPER 11 (eternals_11 / MT8788) Serial HID Virtual Input Family
- *
- * Bridges userspace /vendor/bin/uart_cmd (/dev/ttyS1) to Linux input subsystem:
- *   1. Platform "tct,serial-keyboard":
- *      - Sysfs: kbd_connect (RW: "kbd connect %d\n"), keypadv3_connect (RW)
- *      - Proc:  /proc/tct_serial_hid (0664) -> 8-byte USB HID Boot Keyboard
- *               input_dev "Serial HID"
- *      - Proc:  /proc/tct_keypadv3_serial_hid (0664) -> Keypad v3 framed reports
- *               input_dev "Serial-keypadv3-keyboard" & "Serial-keypadv3-touchpad"
- *   2. Platform "tct,serial-handwrbd":
- *      - Sysfs: pen_connect (RW: "pen connect %d\n")
- *      - Proc:  /proc/tct_pen_serial_hid (0664) -> 0x12/0x06/0x13 pen packets
- *               input_dev "Serial-handwrite-board"
+ * Calibrated strictly against work/stock.elf:
+ *   - tct_serial_hid_write      @ 0xffffff8008a90c38 (/proc/tct_serial_hid)
+ *   - pen_serial_hid_write      @ 0xffffff8008adc96c (/proc/tct_pen_serial_hid)
+ *   - keypadv3_serial_hid_write @ 0xffffff8008add1e8 (/proc/tct_keypadv3_serial_hid)
+ *   - keypadv3_report_keyboard  @ 0xffffff8008add69c (keycode table @ 0xffffff8009560c38)
  */
 
 #include <linux/device.h>
@@ -45,6 +38,29 @@ static const unsigned char usb_kbd_keycode[256] = {
 	  0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
 	 29,  42,  56, 125,  97,  54, 100, 126, 164, 166, 165, 163, 161, 115, 114, 113,
 	150, 158, 159, 128, 136, 177, 178, 176, 142, 152, 173, 140,   0,   0,   0,   0
+};
+
+/*
+ * Exact Keypad v3 keycode table extracted verbatim from stock.elf @ 0xffffff8009560c38
+ * (used by keypadv3_register_device_keyboard & keypadv3_report_keyboard).
+ */
+static const unsigned int keypadv3_keycode[256] = {
+	  0,   0,   0,   0,  30,  48,  46,  32,  18,  33,  34,  35,  23,  36,  37,  38,
+	 50,  49,  24,  25,  16,  19,  31,  20,  22,  47,  17,  45,  21,  44,   2,   3,
+	  4,   5,   6,   7,   8,   9,  10,  11,  28,   1,  14,  15,  57,  12,  13,  26,
+	 27,  43,  43,  39,  40,  41,  51,  52,  53,  58,  59,  60,  61,  62,  63,  64,
+	 65,  66,  67,  68,  87,  88,  99,  70, 119, 110, 102, 104, 111, 107, 109, 106,
+	105, 108, 103,  69,  98,  55,  74,  78,  96,  79,  80,  81,  75,  76,  77,  71,
+	 72,  73,  82,  83,  86, 127, 116, 117, 183, 184, 185, 186, 187, 188, 189, 190,
+	191, 192, 193, 194, 134, 138, 130, 132, 128, 129, 131, 137, 133, 135, 136, 113,
+	115, 114,   0,   0,   0, 121,   0,  89,  93, 124,  92,  94,  95,   0,   0,   0,
+	122, 123,  90,  91,  85, 172, 141, 224, 225,   0,   0,   0,   0,   0,   0,   0,
+	  0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
+	  0,   0,   0, 164, 113,   0, 115, 114,   0,   0, 116,   0,   0,   0, 224, 225,
+	  0,   0,   0,   0,   0,   0,   0,   0, 592, 204, 593,   0,   0,   0,   0,   0,
+	  0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
+	 29,  42,  56, 125,  97,  54, 100, 126, 164, 166, 165, 163, 161, 115, 114, 113,
+	150, 158, 159, 128, 136, 177, 178, 176, 142, 152, 173, 140, 217, 215,   0,   0
 };
 
 /* ============================================================================
@@ -131,6 +147,7 @@ void kbd_connect(int enable)
 }
 EXPORT_SYMBOL_GPL(kbd_connect);
 
+/* Matches stock.elf::tct_serial_hid_write (0xffffff8008a90d38..08a90e94) */
 static void report_usb_boot_kbd(struct input_dev *idev, u8 *old, const u8 *cur)
 {
 	int i;
@@ -138,11 +155,9 @@ static void report_usb_boot_kbd(struct input_dev *idev, u8 *old, const u8 *cur)
 	if (!idev)
 		return;
 
-	/* 8 modifier bits at byte 0 -> usb_kbd_keycode[224..231] */
 	for (i = 0; i < 8; i++)
 		input_report_key(idev, usb_kbd_keycode[i + 224], (cur[0] >> i) & 1);
 
-	/* Release keys that were in old[2..7] but absent in cur[2..7] */
 	for (i = 2; i < 8; i++) {
 		if (old[i] > 3 && memscan((void *)(cur + 2), old[i], 6) == cur + 8) {
 			if (usb_kbd_keycode[old[i]])
@@ -209,6 +224,9 @@ struct tct_keypadv3_ctx {
 	struct mutex tpd_lock;
 	int connected;
 	u8 old[8];
+	u8 ring[128];
+	int head;
+	int tail;
 };
 
 static struct tct_keypadv3_ctx g_kv3;
@@ -287,8 +305,8 @@ int keypadv3_register_device_keyboard(void)
 	__set_bit(EV_KEY, idev->evbit);
 	__set_bit(EV_REP, idev->evbit);
 	for (i = 0; i < 255; i++) {
-		if (usb_kbd_keycode[i])
-			__set_bit(usb_kbd_keycode[i], idev->keybit);
+		if (keypadv3_keycode[i] && keypadv3_keycode[i] < KEY_MAX)
+			__set_bit(keypadv3_keycode[i], idev->keybit);
 	}
 	__clear_bit(KEY_RESERVED, idev->keybit);
 
@@ -301,6 +319,8 @@ int keypadv3_register_device_keyboard(void)
 
 	g_kv3.kbd_input = idev;
 	g_kv3.connected = 1;
+	g_kv3.head = 0;
+	g_kv3.tail = 0;
 	memset(g_kv3.old, 0, sizeof(g_kv3.old));
 	mutex_unlock(&g_kv3.kbd_lock);
 	return 0;
@@ -322,6 +342,8 @@ void keypadv3_unregister_device(void)
 		g_kv3.kbd_input = NULL;
 	}
 	g_kv3.connected = 0;
+	g_kv3.head = 0;
+	g_kv3.tail = 0;
 	memset(g_kv3.old, 0, sizeof(g_kv3.old));
 	mutex_unlock(&g_kv3.kbd_lock);
 }
@@ -338,6 +360,38 @@ void keypadv3_connect(int enable)
 }
 EXPORT_SYMBOL_GPL(keypadv3_connect);
 
+/* Matches stock.elf::keypadv3_report_keyboard (0xffffff8008add69c) */
+static void keypadv3_report_keyboard(const u8 *cur)
+{
+	int i;
+
+	if (!g_kv3.connected || !g_kv3.kbd_input)
+		return;
+
+	for (i = 0; i < 8; i++)
+		input_report_key(g_kv3.kbd_input, keypadv3_keycode[i + 224],
+				 (cur[0] >> i) & 1);
+
+	for (i = 2; i < 8; i++) {
+		if (g_kv3.old[i] > 3 &&
+		    memscan((void *)(cur + 2), g_kv3.old[i], 6) == cur + 8) {
+			if (keypadv3_keycode[g_kv3.old[i]])
+				input_report_key(g_kv3.kbd_input,
+						 keypadv3_keycode[g_kv3.old[i]],
+						 0);
+		}
+		if (cur[i] > 3 &&
+		    memscan(g_kv3.old + 2, cur[i], 6) == g_kv3.old + 8) {
+			if (keypadv3_keycode[cur[i]])
+				input_report_key(g_kv3.kbd_input,
+						 keypadv3_keycode[cur[i]], 1);
+		}
+	}
+
+	input_sync(g_kv3.kbd_input);
+	memcpy(g_kv3.old, cur, 8);
+}
+
 static int keypadv3_serial_hid_show(struct seq_file *m, void *v)
 {
 	seq_printf(m, "keypadv3_connected=%d\n", g_kv3.connected);
@@ -349,40 +403,109 @@ static int keypadv3_serial_hid_open(struct inode *inode, struct file *file)
 	return single_open(file, keypadv3_serial_hid_show, NULL);
 }
 
+/*
+ * Exact Keypad v3 framed parser calibrated from stock.elf::keypadv3_serial_hid_write
+ * (0xffffff8008add1e8..08add660):
+ *   - 128-byte ring buffer, max write 127 bytes, parse when avail >= 11, clear if >= 33
+ *   - Header: 0xFE 0xEF 0x00 0x00; Trailer: 0x0D 0x0A 0xEE 0xEE
+ *   - Type byte frame[5]:
+ *       0xA5: touchpad (frame[6]=buttons, frame[7]=7-bit signed dx, frame[8]=7-bit signed dy)
+ *       0x28: 8-byte keyboard at frame[6..13] (0x08/0x00 -> 0x00/149 remap)
+ *       0x42: 2-byte multimedia key at frame[6..7] -> rep[2..3]
+ */
+static void keypadv3_process_ring(void)
+{
+	u8 frame[32];
+	int avail, i;
+
+	avail = (g_kv3.head - g_kv3.tail + 128) & 127;
+	if (avail < 11)
+		return;
+	if (avail >= 33) {
+		g_kv3.tail = g_kv3.head;
+		return;
+	}
+
+	memset(frame, 0, sizeof(frame));
+	for (i = 0; i < avail; i++)
+		frame[i] = g_kv3.ring[(g_kv3.tail + i) & 127];
+
+	/* Header mismatch -> resync tail to next 0xFE (stock.elf @ 0xffffff8008add5a4) */
+	if (frame[0] != 0xfe || frame[1] != 0xef || (frame[2] | frame[3]) != 0) {
+		while (g_kv3.tail != g_kv3.head) {
+			g_kv3.tail = (g_kv3.tail + 1) & 127;
+			if (g_kv3.ring[g_kv3.tail] == 0xfe)
+				break;
+		}
+		return;
+	}
+
+	/* Wait for complete trailer 0x0D 0x0A 0xEE 0xEE (stock.elf @ 0xffffff8008add434) */
+	if (frame[avail - 1] != 0xee || frame[avail - 2] != 0xee ||
+	    frame[avail - 3] != 0x0a || frame[avail - 4] != 0x0d)
+		return;
+
+	/* Consume complete frame */
+	g_kv3.tail = g_kv3.head;
+
+	if (frame[5] == 0xa5 && avail >= 11) {
+		/* Touchpad: 7-bit signed dx/dy (stock.elf @ 0xffffff8008add4f4..08add59c) */
+		u8 btns = frame[6];
+		int vx = frame[7] & 0x7f;
+		int vy = frame[8] & 0x7f;
+		int rel_x = (vx < 64) ? vx : (vx - 128);
+		int rel_y = (vy < 64) ? vy : (vy - 128);
+
+		mutex_lock(&g_kv3.tpd_lock);
+		if (g_kv3.tpd_input) {
+			input_report_rel(g_kv3.tpd_input, REL_X, rel_x);
+			input_report_rel(g_kv3.tpd_input, REL_Y, rel_y);
+			input_report_key(g_kv3.tpd_input, BTN_LEFT, btns & 0x01);
+			input_report_key(g_kv3.tpd_input, BTN_RIGHT, (btns >> 1) & 0x01);
+			input_report_key(g_kv3.tpd_input, BTN_MIDDLE, (btns >> 2) & 0x01);
+			input_sync(g_kv3.tpd_input);
+		}
+		mutex_unlock(&g_kv3.tpd_lock);
+	} else if (frame[5] == 0x28 && avail >= 14) {
+		/* Keyboard 8-byte boot report (stock.elf @ 0xffffff8008add5fc..08add638) */
+		u8 rep[8];
+
+		memcpy(rep, &frame[6], 8);
+		if (rep[0] == 0x08 && rep[2] == 0x00) {
+			rep[0] = 0x00;
+			rep[2] = 149; /* KEY_HOMEPAGE in keypadv3_keycode */
+		}
+		keypadv3_report_keyboard(rep);
+	} else if (frame[5] == 0x42 && avail >= 11) {
+		/* 2-byte multimedia key frame (stock.elf @ 0xffffff8008add63c..08add65c) */
+		u8 rep[8] = { 0 };
+
+		rep[2] = frame[6];
+		rep[3] = frame[7];
+		keypadv3_report_keyboard(rep);
+	}
+}
+
 static ssize_t keypadv3_serial_hid_write(struct file *file, const char __user *ubuf,
 					 size_t count, loff_t *ppos)
 {
-	u8 buf[64];
+	u8 buf[128];
+	size_t i;
 
-	if (count == 0 || count > 63)
+	if (count == 0 || count > 127)
 		return -EINVAL;
 	if (copy_from_user(buf, ubuf, count))
 		return -EFAULT;
 
-	/* Touchpad relative report (4 bytes: buttons, dx, dy, wheel) */
-	if (count == 4) {
-		mutex_lock(&g_kv3.tpd_lock);
-		if (g_kv3.tpd_input) {
-			input_report_key(g_kv3.tpd_input, BTN_LEFT, buf[0] & 0x01);
-			input_report_key(g_kv3.tpd_input, BTN_RIGHT, (buf[0] >> 1) & 0x01);
-			input_report_key(g_kv3.tpd_input, BTN_MIDDLE, (buf[0] >> 2) & 0x01);
-			input_report_rel(g_kv3.tpd_input, REL_X, (s8)buf[1]);
-			input_report_rel(g_kv3.tpd_input, REL_Y, (s8)buf[2]);
-			input_sync(g_kv3.tpd_input);
-		}
-		mutex_unlock(&g_kv3.tpd_lock);
-	} else if (count >= 8) {
-		/* Framed keyboard packet or raw 8-byte boot keyboard report */
-		const u8 *rep = buf;
-
-		if (count >= 10 && buf[0] == 0x55 && buf[1] == 0xaa)
-			rep = &buf[2];
-
-		mutex_lock(&g_kv3.kbd_lock);
-		if (g_kv3.connected && g_kv3.kbd_input)
-			report_usb_boot_kbd(g_kv3.kbd_input, g_kv3.old, rep);
-		mutex_unlock(&g_kv3.kbd_lock);
+	mutex_lock(&g_kv3.kbd_lock);
+	for (i = 0; i < count; i++) {
+		g_kv3.ring[g_kv3.head] = buf[i];
+		g_kv3.head = (g_kv3.head + 1) & 127;
+		if (g_kv3.head == g_kv3.tail)
+			g_kv3.tail = (g_kv3.tail + 1) & 127;
+		keypadv3_process_ring();
 	}
+	mutex_unlock(&g_kv3.kbd_lock);
 
 	return count;
 }
@@ -574,13 +697,14 @@ void pen_connect(int enable)
 }
 EXPORT_SYMBOL_GPL(pen_connect);
 
+/* Matches stock.elf::pen_serial_hid_write (0xffffff8008adca80..08adcd08) */
 static void pen_process_ring(void)
 {
 	while (1) {
 		int avail = (g_pen.head - g_pen.tail + 64) & 63;
 		u8 hdr;
 
-		if (avail < 9)
+		if (avail < 8)
 			break;
 
 		hdr = g_pen.ring[g_pen.tail];
@@ -604,8 +728,8 @@ static void pen_process_ring(void)
 			raw_x = pkt[4] | (pkt[5] << 8);
 			x = (14300 - raw_x) & 0xffff;
 			p = pkt[6] | (pkt[7] << 8);
-			tx = (s8)pkt[8];
-			ty = (s8)pkt[9];
+			tx = pkt[8];
+			ty = pkt[9];
 
 			input_report_key(g_pen.input, BTN_TOOL_PEN, status != 0xc0);
 			input_report_abs(g_pen.input, ABS_X, x);
@@ -615,11 +739,19 @@ static void pen_process_ring(void)
 			input_report_abs(g_pen.input, ABS_TILT_Y, ty);
 			input_report_key(g_pen.input, BTN_TOUCH, status & 0x01);
 			input_sync(g_pen.input);
-		} else if (hdr == 0x06 || hdr == 0x13) {
+		} else if (hdr == 0x06) {
+			/* stock.elf @ 0xffffff8008adcbd4..08adcbf4: fixed 11-byte skip */
+			if (avail < 11)
+				break;
+			g_pen.tail = (g_pen.tail + 11) & 63;
+		} else if (hdr == 0x13) {
+			/* stock.elf @ 0xffffff8008adcc04..08adcc2c: skip pkt[1] bytes */
 			u8 skip = g_pen.ring[(g_pen.tail + 1) & 63];
 
-			if (skip == 0 || skip > avail)
+			if (skip == 0)
 				skip = 1;
+			if (avail < skip)
+				break;
 			g_pen.tail = (g_pen.tail + skip) & 63;
 		} else {
 			g_pen.tail = (g_pen.tail + 1) & 63;

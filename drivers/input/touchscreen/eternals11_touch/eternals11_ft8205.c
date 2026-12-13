@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * FocalTech FT8205 TDDI Touchscreen + Active Stylus (T-Pen) driver
- * Reconstructed for TCL NXTPAPER 11 (eternals11_ft8205_xy_inx_fhd_dsi_vdo).
+ * Calibrated strictly against work/stock.elf for TCL NXTPAPER 11
+ * (eternals11_ft8205_xy_inx_fhd_dsi_vdo).
  * I2C0 @ 0x38, compatible = "focaltech,fts".
  */
 
@@ -31,8 +32,13 @@
 #define FTS_DEFAULT_MAX_Y	1999
 #define FTS_DEFAULT_MAX_TOUCH	10
 
+/*
+ * FocalTech V3.4 registers calibrated from stock.elf:
+ *   - fts_irq_handler @ 0xffffff8008a9486c..08a94950: start reg = 0x01, 62 bytes
+ *   - fb_notifier_callback @ 0xffffff8008a94608: power mode reg 0xA5 = 0x03
+ *   - fts_gesture_suspend/resume @ 0xffffff8008a984a0..08a98624: 0xD0..0xD6
+ */
 #define FTS_REG_TOUCH_DATA	0x01
-#define FTS_REG_PEN_DATA	0x20
 #define FTS_REG_CHIP_ID_L	0x9f
 #define FTS_REG_CHIP_ID_H	0xa3
 #define FTS_REG_POWER_MODE	0xa5
@@ -40,10 +46,19 @@
 #define FTS_REG_CHARGER_MODE	0x8b
 #define FTS_REG_GLOVE_MODE	0xc0
 #define FTS_REG_GESTURE_EN	0xd0
-#define FTS_CHIP_ID_FT8205_H	0x82
+#define FTS_REG_GESTURE_MASK_1	0xd1
+#define FTS_REG_GESTURE_MASK_2	0xd2
+#define FTS_REG_GESTURE_MASK_5	0xd5
+#define FTS_REG_GESTURE_MASK_6	0xd6
+#define FTS_REG_GESTURE_MASK_7	0xd7
+#define FTS_REG_GESTURE_MASK_8	0xd8
 
-#define FTS_POINT_DATA_LEN	(3 + FTS_DEFAULT_MAX_TOUCH * 6)
-#define FTS_PEN_DATA_LEN	16
+/* 2 header bytes (reg 0x01, reg 0x02) + 10 fingers * 6 bytes = 62 bytes */
+#define FTS_POINT_DATA_LEN	(2 + FTS_DEFAULT_MAX_TOUCH * 6)
+#define FTS_PKT_TYPE_DEFAULT	0x0
+#define FTS_PKT_TYPE_V2		0x2
+#define FTS_PKT_TYPE_EXTRA	0x8
+#define FTS_PKT_TYPE_PEN	0xb
 
 struct fts_ts_data {
 	struct i2c_client *client;
@@ -64,6 +79,7 @@ struct fts_ts_data {
 	u8 chip_id_h, chip_id_l, fw_ver;
 	bool irq_enabled;
 	bool suspended;
+	bool gesture_suspended;
 	bool pen_down;
 };
 
@@ -157,6 +173,7 @@ static void fts_release_all_finger(struct fts_ts_data *ts)
 	}
 
 	if (ts->pen_dev && ts->pen_down) {
+		input_report_abs(ts->pen_dev, ABS_PRESSURE, 0);
 		input_report_key(ts->pen_dev, BTN_TOUCH, 0);
 		input_report_key(ts->pen_dev, BTN_TOOL_PEN, 0);
 		input_report_key(ts->pen_dev, BTN_STYLUS, 0);
@@ -166,102 +183,157 @@ static void fts_release_all_finger(struct fts_ts_data *ts)
 	}
 }
 
+/*
+ * 15-byte FT8205 T-Pen report calibrated from stock.elf::fts_irq_handler
+ * @ 0xffffff8008a94b94..08a94d64 & 0xffffff8008a94f34..08a95050:
+ *   buf[1] >> 4 == 0xB
+ *   buf[2]: bit0=tip, bit1=BTN_STYLUS, bit3=BTN_STYLUS2, bit5=inrange
+ *   buf[3]: bits[7:6]=flag (0/2=present), bits[3:0]=raw_x[11:8]; buf[4]=raw_x[7:0]
+ *   buf[5]: bits[7:4]=id,                 bits[3:0]=raw_y[11:8]; buf[6]=raw_y[7:0]
+ *   X/Y INVERTED: x = x_max - raw_x, y = y_max - raw_y (sub w8, max, raw)
+ *   buf[7..8]: 12-bit pressure ((buf[7] & 0x0f) << 8) | buf[8]
+ *   buf[9..10]: s16 BE tilt_x; buf[11..12]: s16 BE tilt_y
+ *   buf[13..14]: u16 BE azimuth (ABS_Z)
+ */
 static void fts_input_pen_report(struct fts_ts_data *ts, const u8 *buf)
 {
-	u8 flag = buf[0];
-	bool in_range = !!(flag & 0x01);
-	bool tip = !!(flag & 0x02);
-	bool btn1 = !!(flag & 0x04);
-	bool btn2 = !!(flag & 0x08);
-	u16 x = ((u16)(buf[2] & 0x0f) << 8) | buf[3];
-	u16 y = ((u16)(buf[4] & 0x0f) << 8) | buf[5];
-	u16 pressure = ((u16)buf[6] << 8) | buf[7];
-	s16 tilt_x = (s16)(((u16)buf[8] << 8) | buf[9]);
-	s16 tilt_y = (s16)(((u16)buf[10] << 8) | buf[11]);
+	bool inrange = !!((buf[2] >> 5) & 0x01);
+	bool tip = !!(buf[2] & 0x01);
+	bool btn1 = !!((buf[2] >> 1) & 0x01);
+	bool btn2 = !!((buf[2] >> 3) & 0x01);
+	u8 flag = buf[3] >> 6;
+	u16 raw_x = ((u16)(buf[3] & 0x0f) << 8) | buf[4];
+	u16 raw_y = ((u16)(buf[5] & 0x0f) << 8) | buf[6];
+	int x = (int)ts->x_max - (int)raw_x;
+	int y = (int)ts->y_max - (int)raw_y;
+	u16 pressure = ((u16)(buf[7] & 0x0f) << 8) | buf[8];
+	s16 tilt_x = (s16)(((u16)buf[9] << 8) | buf[10]);
+	s16 tilt_y = (s16)(((u16)buf[11] << 8) | buf[12]);
+	u16 azimuth = ((u16)buf[13] << 8) | buf[14];
+	bool pen_present = inrange || (flag == 0 || flag == 2);
 
 	if (!ts->pen_dev)
 		return;
 
-	if (in_range) {
-		input_report_key(ts->pen_dev, BTN_TOOL_PEN, 1);
-		input_report_key(ts->pen_dev, BTN_TOUCH, tip ? 1 : 0);
-		input_report_key(ts->pen_dev, BTN_STYLUS, btn1 ? 1 : 0);
-		input_report_key(ts->pen_dev, BTN_STYLUS2, btn2 ? 1 : 0);
+	input_report_key(ts->pen_dev, BTN_STYLUS, btn1 ? 1 : 0);
+	input_report_key(ts->pen_dev, BTN_STYLUS2, btn2 ? 1 : 0);
+
+	if (pen_present && (tip || inrange)) {
 		input_report_abs(ts->pen_dev, ABS_X,
-				 clamp_t(u32, x, ts->x_min, ts->x_max));
+				 clamp_t(int, x, ts->x_min, ts->x_max));
 		input_report_abs(ts->pen_dev, ABS_Y,
-				 clamp_t(u32, y, ts->y_min, ts->y_max));
+				 clamp_t(int, y, ts->y_min, ts->y_max));
+		input_report_abs(ts->pen_dev, ABS_Z,
+				 clamp_t(u32, azimuth, 0, 36000));
 		input_report_abs(ts->pen_dev, ABS_PRESSURE,
 				 clamp_t(u32, pressure, 0, 4096));
 		input_report_abs(ts->pen_dev, ABS_TILT_X,
 				 clamp_t(int, tilt_x, -9000, 9000));
 		input_report_abs(ts->pen_dev, ABS_TILT_Y,
 				 clamp_t(int, tilt_y, -9000, 9000));
+		input_report_key(ts->pen_dev, BTN_TOOL_PEN, 1);
+		input_report_key(ts->pen_dev, BTN_TOUCH,
+				 (tip && pressure > 0) ? 1 : 0);
 		input_sync(ts->pen_dev);
 		ts->pen_down = true;
 	} else if (ts->pen_down) {
+		input_report_abs(ts->pen_dev, ABS_X,
+				 clamp_t(int, x, ts->x_min, ts->x_max));
+		input_report_abs(ts->pen_dev, ABS_Y,
+				 clamp_t(int, y, ts->y_min, ts->y_max));
+		input_report_abs(ts->pen_dev, ABS_PRESSURE, 0);
 		input_report_key(ts->pen_dev, BTN_TOUCH, 0);
 		input_report_key(ts->pen_dev, BTN_TOOL_PEN, 0);
-		input_report_key(ts->pen_dev, BTN_STYLUS, 0);
-		input_report_key(ts->pen_dev, BTN_STYLUS2, 0);
 		input_sync(ts->pen_dev);
 		ts->pen_down = false;
 	}
 }
 
+/*
+ * Calibrated from stock.elf::fts_irq_handler (0xffffff8008a947e4..08a95088)
+ * and stock.elf::fts_input_report_b (0xffffff8008a952e4..08a95754).
+ */
 static irqreturn_t fts_irq_handler(int irq, void *dev_id)
 {
 	struct fts_ts_data *ts = dev_id;
 	u8 buf[FTS_POINT_DATA_LEN] = { 0 };
-	u8 pen_buf[FTS_PEN_DATA_LEN] = { 0 };
 	unsigned long active_slots = 0;
-	u8 point_num;
-	u32 i;
+	u8 pkt_type;
+	u32 base, count, i;
 
-	if (!ts || ts->suspended)
+	if (!ts || (ts->suspended && !ts->gesture_suspended))
 		return IRQ_HANDLED;
 
 	mutex_lock(&ts->lock);
 	if (fts_i2c_read(ts->client, FTS_REG_TOUCH_DATA, buf, sizeof(buf)) < 0)
 		goto out;
 
-	/* Check active stylus event marker (0x81 in gesture/header byte) */
-	if (buf[0] == 0x81) {
-		if (fts_i2c_read(ts->client, FTS_REG_PEN_DATA,
-				 pen_buf, sizeof(pen_buf)) == 0)
-			fts_input_pen_report(ts, pen_buf);
+	/* Reject all-0xFF invalid frame (stock.elf @ 0xffffff8008a94a74..08a94aa0) */
+	if (buf[1] == 0xff && buf[2] == 0xff && buf[3] == 0xff && buf[4] == 0xff)
+		goto out;
+
+	pkt_type = buf[1] >> 4;
+
+	/* 0xB: 15-byte T-Pen active stylus frame */
+	if (pkt_type == FTS_PKT_TYPE_PEN) {
+		fts_input_pen_report(ts, buf);
 		goto out;
 	}
 
-	point_num = buf[1] & 0x0f;
-	if (point_num > ts->max_touch_num)
+	if (pkt_type == FTS_PKT_TYPE_DEFAULT) {
+		base = 2;
+		count = ts->max_touch_num;
+	} else if (pkt_type == FTS_PKT_TYPE_V2) {
+		base = 2;
+		count = buf[1] & 0x0f;
+	} else if (pkt_type == FTS_PKT_TYPE_EXTRA) {
+		base = 4;
+		count = buf[1] & 0x0f;
+	} else {
 		goto out;
+	}
 
-	for (i = 0; i < ts->max_touch_num; i++) {
-		int off = 2 + i * 6;
-		u8 event = (buf[off] >> 6) & 0x03;
-		u8 id = (buf[off + 2] >> 4) & 0x0f;
-		u16 x = ((u16)(buf[off] & 0x0f) << 8) | buf[off + 1];
-		u16 y = ((u16)(buf[off + 2] & 0x0f) << 8) | buf[off + 3];
-		u8 pressure = buf[off + 4] ? buf[off + 4] : 0x3f;
-		u8 area = (buf[off + 5] >> 4) ? (buf[off + 5] >> 4) : 0x09;
+	if (count > ts->max_touch_num)
+		count = ts->max_touch_num;
 
+	for (i = 0; i < count; i++) {
+		u32 off = base + i * 6;
+		u8 event, id, weight, area;
+		u16 raw_x, raw_y;
+		int x, y;
+
+		if (off + 6 > sizeof(buf))
+			break;
+
+		/* stock.elf @ 0xffffff8008a94da8: default mode terminates on p[2] > 159 */
+		if (pkt_type == FTS_PKT_TYPE_DEFAULT && buf[off + 2] > 159)
+			break;
+
+		id = buf[off + 2] >> 4;
 		if (id >= ts->max_touch_num)
 			continue;
+
+		event = buf[off] >> 6;
+		raw_x = ((u16)(buf[off] & 0x0f) << 8) | buf[off + 1];
+		raw_y = ((u16)(buf[off + 2] & 0x0f) << 8) | buf[off + 3];
+		/* stock.elf::fts_input_report_b @ 0xffffff8008a9543c / 08a9545c: inverted X/Y */
+		x = (int)ts->x_max - (int)raw_x;
+		y = (int)ts->y_max - (int)raw_y;
+		/* stock.elf @ 0xffffff8008a94b48..08a94b80: default weight=63, area=9 */
+		weight = buf[off + 4] ? buf[off + 4] : 63;
+		area = buf[off + 5] ? buf[off + 5] : 9;
 
 		if (event == 0 || event == 2) { /* DOWN or CONTACT */
 			__set_bit(id, &active_slots);
 			input_mt_slot(ts->input_dev, id);
 			input_mt_report_slot_state(ts->input_dev,
 						   MT_TOOL_FINGER, true);
+			input_report_abs(ts->input_dev, ABS_MT_PRESSURE, weight);
+			input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, area);
 			input_report_abs(ts->input_dev, ABS_MT_POSITION_X,
-					 clamp_t(u32, x, ts->x_min, ts->x_max));
+					 clamp_t(int, x, ts->x_min, ts->x_max));
 			input_report_abs(ts->input_dev, ABS_MT_POSITION_Y,
-					 clamp_t(u32, y, ts->y_min, ts->y_max));
-			input_report_abs(ts->input_dev, ABS_MT_PRESSURE,
-					 pressure);
-			input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR,
-					 area);
+					 clamp_t(int, y, ts->y_min, ts->y_max));
 		}
 	}
 
@@ -280,20 +352,79 @@ out:
 	return IRQ_HANDLED;
 }
 
+/* Matches stock.elf::fts_gesture_suspend (0xffffff8008a98434) */
+static void fts_gesture_suspend(struct fts_ts_data *ts)
+{
+	int i;
+	u8 state = 0xff;
+
+	if (ts->irq > 0)
+		enable_irq_wake(ts->irq);
+
+	for (i = 0; i < 5; i++) {
+		fts_write_reg(ts->client, FTS_REG_GESTURE_MASK_1, 0xff);
+		fts_write_reg(ts->client, FTS_REG_GESTURE_MASK_2, 0xff);
+		fts_write_reg(ts->client, FTS_REG_GESTURE_MASK_5, 0xff);
+		fts_write_reg(ts->client, FTS_REG_GESTURE_MASK_6, 0xff);
+		fts_write_reg(ts->client, FTS_REG_GESTURE_MASK_7, 0xff);
+		fts_write_reg(ts->client, FTS_REG_GESTURE_MASK_8, 0xff);
+		fts_write_reg(ts->client, FTS_REG_GESTURE_EN, 0x01);
+		msleep(1);
+		if (fts_i2c_read(ts->client, FTS_REG_GESTURE_EN, &state, 1) == 0 &&
+		    state == 0x01)
+			break;
+	}
+}
+
+/* Matches stock.elf::fts_gesture_resume (0xffffff8008a9858c) */
+static void fts_gesture_resume(struct fts_ts_data *ts)
+{
+	int i;
+	u8 state = 0xff;
+
+	if (ts->irq > 0)
+		disable_irq_wake(ts->irq);
+
+	for (i = 0; i < 5; i++) {
+		fts_write_reg(ts->client, FTS_REG_GESTURE_EN, 0x00);
+		msleep(1);
+		if (fts_i2c_read(ts->client, FTS_REG_GESTURE_EN, &state, 1) == 0 &&
+		    state == 0x00)
+			break;
+	}
+}
+
+/* Matches stock.elf::fts_resume_work (0xffffff8008a9439c) */
 static void fts_resume_work(struct work_struct *work)
 {
 	struct fts_ts_data *ts =
 		container_of(work, struct fts_ts_data, resume_work);
 
 	mutex_lock(&ts->lock);
+	if (!ts->suspended) {
+		mutex_unlock(&ts->lock);
+		return;
+	}
+
+	ts->suspended = false;
 	if (ts->pinctrl && !IS_ERR_OR_NULL(ts->pins_resume))
 		pinctrl_select_state(ts->pinctrl, ts->pins_resume);
-	fts_reset_proc(ts, 120);
-	ts->suspended = false;
-	fts_irq_enable(ts);
+	if (gpio_is_valid(ts->reset_gpio))
+		gpio_set_value_cansleep(ts->reset_gpio, 1);
+
+	fts_release_all_finger(ts);
+
+	if (ts->gesture_suspended) {
+		fts_gesture_resume(ts);
+		ts->gesture_suspended = false;
+	} else {
+		fts_reset_proc(ts, 200);
+		fts_irq_enable(ts);
+	}
 	mutex_unlock(&ts->lock);
 }
 
+/* Matches stock.elf::fb_notifier_callback (0xffffff8008a9449c) */
 static int fts_fb_notifier_callback(struct notifier_block *self,
 				    unsigned long event, void *data)
 {
@@ -302,24 +433,33 @@ static int fts_fb_notifier_callback(struct notifier_block *self,
 	struct fb_event *evdata = data;
 	int *blank;
 
-	if (!evdata || !evdata->data || event != FB_EVENT_BLANK)
+	if (!evdata || !evdata->data)
 		return 0;
 
 	blank = evdata->data;
-	if (*blank == FB_BLANK_UNBLANK) {
+	if (event == FB_EVENT_BLANK && *blank == FB_BLANK_UNBLANK) {
 		schedule_work(&ts->resume_work);
-	} else if (*blank == FB_BLANK_POWERDOWN) {
+	} else if (event == FB_EARLY_EVENT_BLANK &&
+		   *blank == FB_BLANK_POWERDOWN) {
 		cancel_work_sync(&ts->resume_work);
 		mutex_lock(&ts->lock);
 		if (!ts->suspended) {
-			fts_irq_disable(ts);
+			if (tct_touch_double_wakeup_enabled()) {
+				fts_gesture_suspend(ts);
+				ts->gesture_suspended = true;
+			} else {
+				fts_irq_disable(ts);
+				fts_write_reg(ts->client, FTS_REG_POWER_MODE,
+					      0x03);
+				if (gpio_is_valid(ts->reset_gpio))
+					gpio_set_value_cansleep(ts->reset_gpio, 0);
+				if (ts->pinctrl &&
+				    !IS_ERR_OR_NULL(ts->pins_suspend))
+					pinctrl_select_state(ts->pinctrl,
+							     ts->pins_suspend);
+				ts->gesture_suspended = false;
+			}
 			fts_release_all_finger(ts);
-			if (tct_touch_double_wakeup_enabled())
-				fts_write_reg(ts->client, FTS_REG_GESTURE_EN, 1);
-			else
-				fts_write_reg(ts->client, FTS_REG_POWER_MODE, 0x03);
-			if (ts->pinctrl && !IS_ERR_OR_NULL(ts->pins_suspend))
-				pinctrl_select_state(ts->pinctrl, ts->pins_suspend);
 			ts->suspended = true;
 		}
 		mutex_unlock(&ts->lock);

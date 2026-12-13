@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Chipone ICNL9951R TDDI Touchscreen + Active Stylus (T-Pen) driver
- * Reconstructed for TCL NXTPAPER 11 (eternals11_icnl9951r_zs_inx_fhd_dsi_vdo).
- * I2C0 @ 0x58, compatible = "chipone-tddi".
+ * Calibrated strictly against work/stock.elf for TCL NXTPAPER 11
+ * (eternals11_icnl9951r_zs_inx_fhd_dsi_vdo).
+ *
+ * DTBO registration: I2C0 @ 0x58, compatible = "chipone-tddi".
+ * Actual TCS normal-mode I2C 7-bit address in stock.elf: 0x59 (89).
+ * Onboard Flash safety: never erases or overwrites IC Flash.
  */
 
 #include <linux/delay.h>
@@ -23,18 +27,32 @@
 
 #include "tct_touch_common.h"
 
-#define CTS_PANEL_KEY		"eternals11_icnl9951r"
-#define CTS_TOUCH_INPUT_NAME	"chipone-tddi"
-#define CTS_PEN_INPUT_NAME	"chipone-tddi,pen"
-#define CTS_FW_NAME		"chipone_firmware.bin"
+#define CTS_PANEL_KEY			"eternals11_icnl9951r"
+#define CTS_TOUCH_INPUT_NAME		"chipone-tddi"
+#define CTS_PEN_INPUT_NAME		"chipone-tddi,pen"
+#define CTS_FW_NAME			"chipone_firmware.bin"
 
-#define CTS_DEFAULT_X_RES	1200
-#define CTS_DEFAULT_Y_RES	2000
-#define CTS_MAX_TOUCH		10
+#define CTS_DEFAULT_X_RES		1200
+#define CTS_DEFAULT_Y_RES		2000
+#define CTS_MAX_TOUCH			10
+#define CTS_MAX_STYLUS			4
 
-#define CTS_REG_FW_VERSION	0x0000
-#define CTS_REG_TOUCH_INFO	0x1000
-#define CTS_REG_PWR_MODE	0x0002
+/*
+ * Chipone TCS protocol constants calibrated from stock.elf:
+ *   - cts_tcs_read          @ 0xffffff8008acb8ac: I2C addr 0x59 (89), 6-byte TX, rlen+5 RX
+ *   - cts_tcs_write         @ 0xffffff8008acb990: I2C addr 0x59 (89), wlen+8 TX
+ *   - cts_tcs_get_fw_ver    @ 0xffffff8008acbaf0: cmd 0x4005 (16389), rlen=4
+ *   - cts_tcs_get_touchinfo @ 0xffffff8008acd334: cmd 0x4103 (16643), rlen=57 (RX 62)
+ *   - cts_tcs_set_pwr_mode  @ 0xffffff8008acdab8: cmd 0x6204 (25092), wlen=1 (2=sleep, 3=gesture)
+ */
+#define CTS_DEV_NORMAL_MODE_I2CADDR	0x59
+#define CTS_TCS_CMD_GET_FW_VER		0x4005
+#define CTS_TCS_CMD_GET_TOUCHINFO	0x4103
+#define CTS_TCS_CMD_SET_PWR_MODE	0x6204
+#define CTS_TCS_TOUCHINFO_SIZE		57
+#define CTS_TCS_TAIL_SIZE		5
+#define CTS_TCS_PWR_SLEEP		2
+#define CTS_TCS_PWR_GESTURE		3
 
 struct cts_ts_data {
 	struct i2c_client *client;
@@ -52,55 +70,120 @@ struct cts_ts_data {
 	u16 fw_ver;
 	bool irq_enabled;
 	bool suspended;
+	bool gesture_suspended;
 	bool pen_down;
+	u8 prev_finger_state[CTS_MAX_TOUCH];
 };
 
-static int cts_i2c_read(struct i2c_client *client, u16 reg, u8 *buf, int len)
+static int cts_tcs_xfer_read(struct cts_ts_data *ts, u16 cmd, u8 *rbuf,
+			     u16 rlen, bool check_ecode)
 {
-	u8 addr_buf[2] = { (reg >> 8) & 0xff, reg & 0xff };
-	struct i2c_msg msgs[2] = {
-		{
-			.addr = client->addr,
-			.flags = 0,
-			.len = 2,
-			.buf = addr_buf,
-		},
-		{
-			.addr = client->addr,
-			.flags = I2C_M_RD,
-			.len = len,
-			.buf = buf,
-		},
-	};
+	u8 tx[6];
+	u8 rx[CTS_TCS_TOUCHINFO_SIZE + CTS_TCS_TAIL_SIZE + 8];
+	u16 rx_total = rlen + CTS_TCS_TAIL_SIZE;
+	u16 cmd_rd = cmd & ~0x2000;
+	u8 sum;
+	struct i2c_msg msgs[2];
 	int ret, retry;
 
+	if (rx_total > sizeof(rx))
+		return -EINVAL;
+
+	/* stock.elf::cts_tcs_read @ 0xffffff8008acb8e0..08acb904 */
+	tx[0] = cmd_rd & 0xff;
+	tx[1] = (cmd_rd >> 8) & 0xff;
+	tx[2] = rlen & 0xff;
+	tx[3] = (rlen >> 8) & 0xff;
+	sum = tx[0] + tx[1] + tx[2] + tx[3];
+	tx[4] = ~sum;
+	tx[5] = 0x01;
+
+	msgs[0].addr = CTS_DEV_NORMAL_MODE_I2CADDR;
+	msgs[0].flags = 0;
+	msgs[0].len = sizeof(tx);
+	msgs[0].buf = tx;
+
+	msgs[1].addr = CTS_DEV_NORMAL_MODE_I2CADDR;
+	msgs[1].flags = I2C_M_RD;
+	msgs[1].len = rx_total;
+	msgs[1].buf = rx;
+
 	for (retry = 0; retry < 3; retry++) {
-		ret = i2c_transfer(client->adapter, msgs, 2);
-		if (ret == 2)
+		ret = i2c_transfer(ts->client->adapter, msgs, 2);
+		if (ret == 2) {
+			if (check_ecode && rx[rlen] != 0)
+				return -EIO;
+			memcpy(rbuf, rx, rlen);
 			return 0;
-		usleep_range(1000, 1500);
+		}
+		msleep(10);
 	}
 	return ret < 0 ? ret : -EIO;
 }
 
-static int cts_i2c_write(struct i2c_client *client, u16 reg, u8 val)
+/* Matches stock.elf::cts_tcs_write (0xffffff8008acb990) */
+static int cts_tcs_write(struct cts_ts_data *ts, u16 cmd,
+			 const u8 *wbuf, u16 wlen)
 {
-	u8 buf[3] = { (reg >> 8) & 0xff, reg & 0xff, val };
-	struct i2c_msg msg = {
-		.addr = client->addr,
-		.flags = 0,
-		.len = 3,
-		.buf = buf,
-	};
-	int ret, retry;
+	u8 tx[64];
+	u16 cmd_wr = cmd & ~0x4000;
+	u16 tx_len;
+	u8 sum;
+	struct i2c_msg msg;
+	int i, ret, retry;
+
+	if (wlen + 8 > sizeof(tx))
+		return -EINVAL;
+
+	tx[0] = cmd_wr & 0xff;
+	tx[1] = (cmd_wr >> 8) & 0xff;
+	tx[2] = wlen & 0xff;
+	tx[3] = (wlen >> 8) & 0xff;
+	sum = tx[0] + tx[1] + tx[2] + tx[3];
+	tx[4] = ~sum;
+	tx[5] = 0x01;
+
+	if (wlen > 0 && wbuf) {
+		u8 dsum = 0;
+
+		memcpy(&tx[6], wbuf, wlen);
+		for (i = 0; i < wlen; i++)
+			dsum += wbuf[i];
+		tx[6 + wlen] = ~dsum;
+		tx[7 + wlen] = 0x01;
+		tx_len = wlen + 8;
+	} else {
+		tx_len = 6;
+	}
+
+	msg.addr = CTS_DEV_NORMAL_MODE_I2CADDR;
+	msg.flags = 0;
+	msg.len = tx_len;
+	msg.buf = tx;
 
 	for (retry = 0; retry < 3; retry++) {
-		ret = i2c_transfer(client->adapter, &msg, 1);
+		ret = i2c_transfer(ts->client->adapter, &msg, 1);
 		if (ret == 1)
 			return 0;
-		usleep_range(1000, 1500);
+		msleep(10);
 	}
 	return ret < 0 ? ret : -EIO;
+}
+
+static int cts_tcs_get_fw_ver(struct cts_ts_data *ts, u16 *fw_ver)
+{
+	u8 buf[4] = { 0 };
+	int ret;
+
+	ret = cts_tcs_xfer_read(ts, CTS_TCS_CMD_GET_FW_VER, buf, 4, true);
+	if (ret == 0 && fw_ver)
+		*fw_ver = (u16)buf[0] | ((u16)buf[1] << 8);
+	return ret;
+}
+
+static int cts_tcs_set_pwr_mode(struct cts_ts_data *ts, u8 mode)
+{
+	return cts_tcs_write(ts, CTS_TCS_CMD_SET_PWR_MODE, &mode, 1);
 }
 
 static void cts_plat_reset_device(struct cts_ts_data *ts)
@@ -138,6 +221,7 @@ static void cts_plat_release_all_touch(struct cts_ts_data *ts)
 			input_mt_slot(ts->input_dev, i);
 			input_mt_report_slot_state(ts->input_dev,
 						   MT_TOOL_FINGER, false);
+			ts->prev_finger_state[i] = 0;
 		}
 		input_report_key(ts->input_dev, BTN_TOUCH, 0);
 		input_sync(ts->input_dev);
@@ -152,76 +236,40 @@ static void cts_plat_release_all_touch(struct cts_ts_data *ts)
 	}
 }
 
-static void cts_plat_process_stylus_msg(struct cts_ts_data *ts, const u8 *msg)
+/*
+ * 5-byte finger messages calibrated from stock.elf::cts_plat_process_touch_msg
+ * (0xffffff8008acf45c..08acf6f0):
+ *   hdr = le16(&m[0]): event = hdr & 0x0f (1..3 active, 4 up), id = (hdr >> 4) & 0x0f
+ *   raw_x = (hdr & 0x0f00) | m[2], raw_y = ((hdr >> 4) & 0x0f00) | m[3]
+ *   INVERTED: x = (x_res - 1 - raw_x) & 0xffff, y = (y_res - 1 - raw_y) & 0xffff
+ *   ABS_MT_TOUCH_MAJOR = m[4] & 0xf0, ABS_MT_PRESSURE = m[4] >> 4
+ */
+static void cts_plat_process_touch_msg(struct cts_ts_data *ts,
+				       const u8 *msgs, u8 num)
 {
-	u8 event = msg[0];
-	u8 btns = msg[1];
-	u16 x = (u16)msg[2] | ((u16)msg[3] << 8);
-	u16 y = (u16)msg[4] | ((u16)msg[5] << 8);
-	u16 pressure = (u16)msg[6] | ((u16)msg[7] << 8);
+	u8 cur_state[CTS_MAX_TOUCH] = { 0 };
+	int active_cnt = 0;
+	u8 i;
 
-	if (!ts->pen_dev)
+	if (!ts->input_dev || num == 0 || num > CTS_MAX_TOUCH)
 		return;
 
-	if (event == 1 || event == 2) { /* DOWN / MOVE */
-		input_report_key(ts->pen_dev, BTN_TOOL_PEN, 1);
-		input_report_key(ts->pen_dev, BTN_TOUCH, pressure > 0 ? 1 : 0);
-		input_report_key(ts->pen_dev, BTN_STYLUS, !!(btns & 0x01));
-		input_report_key(ts->pen_dev, BTN_STYLUS2, !!(btns & 0x02));
-		input_report_abs(ts->pen_dev, ABS_X,
-				 clamp_t(u32, x, 0, ts->x_res));
-		input_report_abs(ts->pen_dev, ABS_Y,
-				 clamp_t(u32, y, 0, ts->y_res));
-		input_report_abs(ts->pen_dev, ABS_PRESSURE,
-				 clamp_t(u32, pressure, 0, 4095));
-		input_sync(ts->pen_dev);
-		ts->pen_down = true;
-	} else if (ts->pen_down) {
-		input_report_key(ts->pen_dev, BTN_TOUCH, 0);
-		input_report_key(ts->pen_dev, BTN_TOOL_PEN, 0);
-		input_report_key(ts->pen_dev, BTN_STYLUS, 0);
-		input_report_key(ts->pen_dev, BTN_STYLUS2, 0);
-		input_sync(ts->pen_dev);
-		ts->pen_down = false;
-	}
-}
-
-static irqreturn_t cts_plat_irq_handler(int irq, void *dev_id)
-{
-	struct cts_ts_data *ts = dev_id;
-	u8 buf[2 + CTS_MAX_TOUCH * 8] = { 0 };
-	unsigned long active_slots = 0;
-	u8 num, i;
-
-	if (!ts || ts->suspended)
-		return IRQ_HANDLED;
-
-	mutex_lock(&ts->lock);
-	if (cts_i2c_read(ts->client, CTS_REG_TOUCH_INFO, buf, sizeof(buf)) < 0)
-		goto out;
-
-	if (buf[0] == 0x80) { /* Stylus frame */
-		cts_plat_process_stylus_msg(ts, &buf[2]);
-		goto out;
-	}
-
-	num = buf[1];
-	if (num > CTS_MAX_TOUCH)
-		goto out;
-
 	for (i = 0; i < num; i++) {
-		const u8 *p = &buf[2 + i * 8];
-		u8 id = p[0];
-		u8 event = p[7];
-		u16 x = (u16)p[1] | ((u16)p[2] << 8);
-		u16 y = (u16)p[3] | ((u16)p[4] << 8);
-		u8 pressure = p[5] ? p[5] : 0x3f;
+		const u8 *m = &msgs[i * 5];
+		u16 hdr = (u16)m[0] | ((u16)m[1] << 8);
+		u8 event = hdr & 0x0f;
+		u8 id = (hdr >> 4) & 0x0f;
+		u16 raw_x = (hdr & 0x0f00) | m[2];
+		u16 raw_y = ((hdr >> 4) & 0x0f00) | m[3];
+		u16 x = (ts->x_res - 1 - raw_x) & 0xffff;
+		u16 y = (ts->y_res - 1 - raw_y) & 0xffff;
 
 		if (id >= CTS_MAX_TOUCH)
 			continue;
 
 		if (event == 1 || event == 2 || event == 3) {
-			__set_bit(id, &active_slots);
+			cur_state[id] = 1;
+			active_cnt++;
 			input_mt_slot(ts->input_dev, id);
 			input_mt_report_slot_state(ts->input_dev,
 						   MT_TOOL_FINGER, true);
@@ -229,23 +277,106 @@ static irqreturn_t cts_plat_irq_handler(int irq, void *dev_id)
 					 clamp_t(u32, x, 0, ts->x_res));
 			input_report_abs(ts->input_dev, ABS_MT_POSITION_Y,
 					 clamp_t(u32, y, 0, ts->y_res));
-			input_report_abs(ts->input_dev, ABS_MT_PRESSURE,
-					 pressure);
 			input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR,
-					 pressure);
+					 m[4] & 0xf0);
+			input_report_abs(ts->input_dev, ABS_MT_PRESSURE,
+					 m[4] >> 4);
 		}
 	}
 
 	for (i = 0; i < CTS_MAX_TOUCH; i++) {
-		if (!test_bit(i, &active_slots)) {
+		if (ts->prev_finger_state[i] && !cur_state[i]) {
 			input_mt_slot(ts->input_dev, i);
 			input_mt_report_slot_state(ts->input_dev,
 						   MT_TOOL_FINGER, false);
 		}
+		ts->prev_finger_state[i] = cur_state[i];
 	}
 
-	input_report_key(ts->input_dev, BTN_TOUCH, active_slots ? 1 : 0);
+	input_report_key(ts->input_dev, BTN_TOUCH, active_cnt > 0 ? 1 : 0);
 	input_sync(ts->input_dev);
+}
+
+/*
+ * 13-byte stylus messages calibrated from stock.elf::cts_plat_process_stylus_msg
+ * (0xffffff8008acf6f4..08acf930):
+ *   hdr = le16(&m[0]): event = hdr & 0x0f (1..3 active, 4 up)
+ *   x = (hdr & 0x0f00) | m[2], y = ((hdr >> 4) & 0x0f00) | m[3] (NOT inverted)
+ *   pressure = ((m[10] & 0x1f) << 8) | m[9]
+ *   BTN_STYLUS = (m[10] >> 5) & 1, BTN_STYLUS2 = (m[10] >> 6) & 1
+ *   tilt_x = (s8)m[11], tilt_y = (s8)m[12]
+ */
+static void cts_plat_process_stylus_msg(struct cts_ts_data *ts,
+					const u8 *msgs, u8 num)
+{
+	int active_cnt = 0;
+	u8 i;
+
+	if (!ts->pen_dev || num == 0 || num > CTS_MAX_STYLUS)
+		return;
+
+	for (i = 0; i < num; i++) {
+		const u8 *m = &msgs[i * 13];
+		u16 hdr = (u16)m[0] | ((u16)m[1] << 8);
+		u8 event = hdr & 0x0f;
+		u16 x = (hdr & 0x0f00) | m[2];
+		u16 y = ((hdr >> 4) & 0x0f00) | m[3];
+		u16 pressure = ((u16)(m[10] & 0x1f) << 8) | m[9];
+		bool btn1 = !!((m[10] >> 5) & 0x01);
+		bool btn2 = !!((m[10] >> 6) & 0x01);
+		s8 tx = (s8)m[11];
+		s8 ty = (s8)m[12];
+
+		input_report_key(ts->pen_dev, BTN_STYLUS, btn1 ? 1 : 0);
+		input_report_key(ts->pen_dev, BTN_STYLUS2, btn2 ? 1 : 0);
+
+		if (event == 1 || event == 2 || event == 3) {
+			active_cnt++;
+			input_report_abs(ts->pen_dev, ABS_X,
+					 clamp_t(u32, x, 0, ts->x_res));
+			input_report_abs(ts->pen_dev, ABS_Y,
+					 clamp_t(u32, y, 0, ts->y_res));
+			input_report_abs(ts->pen_dev, ABS_PRESSURE,
+					 clamp_t(u32, pressure, 0, 4095));
+			input_report_abs(ts->pen_dev, ABS_TILT_X,
+					 clamp_t(int, tx, -60, 60));
+			input_report_abs(ts->pen_dev, ABS_TILT_Y,
+					 clamp_t(int, ty, -60, 60));
+		}
+	}
+
+	input_report_key(ts->pen_dev, BTN_TOUCH, active_cnt > 0 ? 1 : 0);
+	input_report_key(ts->pen_dev, BTN_TOOL_PEN, active_cnt > 0 ? 1 : 0);
+	input_sync(ts->pen_dev);
+	ts->pen_down = (active_cnt > 0);
+}
+
+/* Matches stock.elf::cts_irq_handler (0xffffff8008abfca4..08abfe08) */
+static irqreturn_t cts_plat_irq_handler(int irq, void *dev_id)
+{
+	struct cts_ts_data *ts = dev_id;
+	u8 buf[CTS_TCS_TOUCHINFO_SIZE] = { 0 };
+	u8 pkt_type;
+
+	if (!ts || (ts->suspended && !ts->gesture_suspended))
+		return IRQ_HANDLED;
+
+	mutex_lock(&ts->lock);
+	if (cts_tcs_xfer_read(ts, CTS_TCS_CMD_GET_TOUCHINFO, buf,
+			      CTS_TCS_TOUCHINFO_SIZE, false) < 0)
+		goto out;
+
+	/* stock.elf @ 0xffffff8008abfd80..08abfdcc: require (buf[1] & 0x30) == 0x10 */
+	if ((buf[1] & 0x30) != 0x10)
+		goto out;
+
+	pkt_type = buf[1] >> 6;
+	if (pkt_type == 1) {
+		cts_plat_process_touch_msg(ts, &buf[3], buf[1] & 0x0f);
+	} else if (pkt_type == 2) {
+		cts_plat_process_stylus_msg(ts, &buf[4], buf[3] & 0x0f);
+	}
+
 out:
 	mutex_unlock(&ts->lock);
 	return IRQ_HANDLED;
@@ -257,26 +388,50 @@ static void cts_firmware_upgrade_work(struct work_struct *work)
 		container_of(to_delayed_work(work), struct cts_ts_data, fw_work);
 	const struct firmware *fw = NULL;
 
-	/* Optional FS upgrade check; ICNL9951R runs directly from onboard flash */
+	/* Read-only check; ICNL9951R runs from onboard Flash without overwriting it */
 	if (request_firmware(&fw, CTS_FW_NAME, ts->dev) == 0 && fw) {
-		dev_info(ts->dev, "found optional %s (%zu bytes)\n",
+		dev_info(ts->dev, "found optional %s (%zu bytes); keeping onboard flash FW\n",
 			 CTS_FW_NAME, fw->size);
 		release_firmware(fw);
 	}
 }
 
+/* Matches stock.elf::cts_resume (0xffffff8008abd32c) & cts_resume_device (0xffffff8008ac0810) */
 static void cts_resume_work_func(struct work_struct *work)
 {
 	struct cts_ts_data *ts =
 		container_of(work, struct cts_ts_data, resume_work);
+	u16 ver = 0;
+	int i;
 
 	mutex_lock(&ts->lock);
-	cts_plat_reset_device(ts);
+	if (!ts->suspended) {
+		mutex_unlock(&ts->lock);
+		return;
+	}
+
+	if (ts->gesture_suspended) {
+		if (ts->irq > 0)
+			disable_irq_wake(ts->irq);
+		cts_irq_disable(ts);
+		ts->gesture_suspended = false;
+	}
+
+	for (i = 0; i < 3; i++) {
+		cts_plat_reset_device(ts);
+		if (cts_tcs_get_fw_ver(ts, &ver) == 0) {
+			ts->fw_ver = ver;
+			break;
+		}
+	}
+
 	ts->suspended = false;
+	cts_plat_release_all_touch(ts);
 	cts_irq_enable(ts);
 	mutex_unlock(&ts->lock);
 }
 
+/* Matches stock.elf::fb_notifier_callback (0xffffff8008abda24) & cts_suspend (0xffffff8008abd224) */
 static int cts_fb_notifier_callback(struct notifier_block *self,
 				    unsigned long event, void *data)
 {
@@ -285,19 +440,32 @@ static int cts_fb_notifier_callback(struct notifier_block *self,
 	struct fb_event *evdata = data;
 	int *blank;
 
-	if (!evdata || !evdata->data || event != FB_EVENT_BLANK)
+	if (!evdata || !evdata->data)
 		return 0;
 
 	blank = evdata->data;
-	if (*blank == FB_BLANK_UNBLANK) {
+	if (event == FB_EVENT_BLANK && *blank == FB_BLANK_UNBLANK) {
 		schedule_work(&ts->resume_work);
-	} else if (*blank == FB_BLANK_POWERDOWN) {
+	} else if (event == FB_EARLY_EVENT_BLANK &&
+		   *blank == FB_BLANK_POWERDOWN) {
 		cancel_work_sync(&ts->resume_work);
 		mutex_lock(&ts->lock);
 		if (!ts->suspended) {
-			cts_irq_disable(ts);
-			cts_plat_release_all_touch(ts);
-			cts_i2c_write(ts->client, CTS_REG_PWR_MODE, 0x03);
+			if (tct_touch_double_wakeup_enabled()) {
+				cts_tcs_set_pwr_mode(ts, CTS_TCS_PWR_GESTURE);
+				if (ts->irq > 0)
+					enable_irq_wake(ts->irq);
+				ts->gesture_suspended = true;
+			} else {
+				cts_tcs_set_pwr_mode(ts, CTS_TCS_PWR_SLEEP);
+				cts_irq_disable(ts);
+				cts_plat_release_all_touch(ts);
+				if (gpio_is_valid(ts->rst_gpio)) {
+					gpio_set_value_cansleep(ts->rst_gpio, 0);
+					msleep(20);
+				}
+				ts->gesture_suspended = false;
+			}
 			ts->suspended = true;
 		}
 		mutex_unlock(&ts->lock);
@@ -390,7 +558,6 @@ static int cts_driver_probe(struct i2c_client *client,
 {
 	struct device_node *np = client->dev.of_node;
 	struct cts_ts_data *ts;
-	u8 ver_buf[2] = { 0 };
 	int ret;
 
 	/* Mandatory panel mutual-exclusion gate BEFORE touching GPIO/IRQ/I2C */
@@ -440,15 +607,15 @@ static int cts_driver_probe(struct i2c_client *client,
 
 	cts_plat_reset_device(ts);
 
-	ret = cts_i2c_read(client, CTS_REG_FW_VERSION, ver_buf, 2);
+	/* Probe via TCS protocol at 0x59 (stock.elf::cts_tcs_get_fw_ver @ 0xffffff8008acbaf0) */
+	ret = cts_tcs_get_fw_ver(ts, &ts->fw_ver);
 	if (ret < 0) {
-		dev_err(ts->dev, "ICNL9951R I2C probe failed (%d), aborting\n",
-			ret);
+		dev_err(ts->dev, "ICNL9951R TCS probe @ 0x%02x failed (%d), aborting\n",
+			CTS_DEV_NORMAL_MODE_I2CADDR, ret);
 		goto err_irq_gpio;
 	}
-	ts->fw_ver = (u16)ver_buf[0] | ((u16)ver_buf[1] << 8);
-	dev_info(ts->dev, "ICNL9951R probed fw_ver=0x%04x (%ux%u)\n",
-		 ts->fw_ver, ts->x_res, ts->y_res);
+	dev_info(ts->dev, "ICNL9951R TCS probed @ 0x%02x fw_ver=0x%04x (%ux%u)\n",
+		 CTS_DEV_NORMAL_MODE_I2CADDR, ts->fw_ver, ts->x_res, ts->y_res);
 
 	ret = cts_plat_init_touch_device(ts);
 	if (ret)
