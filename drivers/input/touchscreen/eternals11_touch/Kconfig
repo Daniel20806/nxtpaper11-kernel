@@ -1,0 +1,30 @@
+config TOUCHSCREEN_ETERNALS11_COMMON
+	bool "TCL NXTPAPER 11 (eternals_11) shared TDDI touch support"
+	depends on INPUT_TOUCHSCREEN && I2C
+	help
+	  Shared panel mutual-exclusion guard (lcm= cmdline check) and
+	  /sys/class/tct_touch/tct_touch_dev interface.
+
+config TOUCHSCREEN_ETERNALS11_FT8205
+	bool "FocalTech FT8205 TDDI touchscreen + T-Pen (eternals_11)"
+	depends on I2C
+	select TOUCHSCREEN_ETERNALS11_COMMON
+	help
+	  Enable FocalTech FT8205 (I2C0 0x38, focaltech,fts) touchscreen and
+	  T-Pen active stylus driver gated by lcm=eternals11_ft8205.
+
+config TOUCHSCREEN_ETERNALS11_HX83102J
+	bool "Himax HX83102J TDDI touchscreen + T-Pen (eternals_11)"
+	depends on I2C
+	select TOUCHSCREEN_ETERNALS11_COMMON
+	help
+	  Enable Himax HX83102J (I2C0 0x48, himax,hxcommon) touchscreen and
+	  T-Pen active stylus driver gated by lcm=eternals11_hx83102j.
+
+config TOUCHSCREEN_ETERNALS11_ICNL9951R
+	bool "Chipone ICNL9951R TDDI touchscreen + T-Pen (eternals_11)"
+	depends on I2C
+	select TOUCHSCREEN_ETERNALS11_COMMON
+	help
+	  Enable Chipone ICNL9951R (I2C0 0x58, chipone-tddi) touchscreen and
+	  T-Pen active stylus driver gated by lcm=eternals11_icnl9951r.

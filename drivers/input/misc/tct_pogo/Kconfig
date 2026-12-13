@@ -1,0 +1,15 @@
+config TCT_POGO_V2
+	bool "TCL NXTPAPER 11 Pogo v2 dock/keyboard detection driver"
+	depends on OF && GPIOLIB
+	help
+	  Say Y here to enable Pogo v2 detection (odm/pogo_v2, compatible
+	  "mediatek, pogo_v2") with pogo_id debounce, pinctrl power pin control,
+	  pogo_id_status/pogo_fsm sysfs and kbd=0/1 uevent reporting.
+
+config TCT_SERIAL_HID
+	bool "TCL NXTPAPER 11 Serial HID keyboard, keypadv3 and handwrite-board driver"
+	depends on INPUT && PROC_FS && OF
+	help
+	  Say Y here to enable virtual HID input drivers bridged via
+	  /proc/tct_serial_hid, /proc/tct_pen_serial_hid, and
+	  /proc/tct_keypadv3_serial_hid for Pogo UART accessories.
