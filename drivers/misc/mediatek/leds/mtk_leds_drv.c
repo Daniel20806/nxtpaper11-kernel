@@ -70,7 +70,12 @@ static int mt65xx_led_set_cust(struct cust_mt65xx_led *cust, int level);
 #ifdef CONTROL_BL_TEMPERATURE
 
 /* define int limit for brightness limitation */
-static unsigned int limit = 255;
+#ifdef CONFIG_BACKLIGHT_4095LEVEL_TO_1024PWM_MAPPING
+#define MT_LED_LCD_MAX_BRIGHTNESS 4095
+#else
+#define MT_LED_LCD_MAX_BRIGHTNESS 255
+#endif
+static unsigned int limit = MT_LED_LCD_MAX_BRIGHTNESS;
 static unsigned int limit_flag;
 static unsigned int last_level;
 static unsigned int current_level;
@@ -101,7 +106,7 @@ int setMaxbrightness(int max_level, int enable)
 		}
 	} else {
 		limit_flag = 0;
-		limit = 255;
+		limit = MT_LED_LCD_MAX_BRIGHTNESS;
 		mutex_unlock(&bl_level_limit_mutex);
 
 		if (current_level != 0) {
@@ -278,10 +283,24 @@ int mt65xx_leds_brightness_set(enum mt65xx_led_type type,
 	if (type < 0 || type >= MT65XX_LED_TYPE_TOTAL)
 		return -1;
 
+#ifdef CONFIG_BACKLIGHT_4095LEVEL_TO_1024PWM_MAPPING
+	if (type == MT65XX_LED_TYPE_LCD) {
+		if (level > 4095)
+			level = 4095;
+		else if (level < 0)
+			level = 0;
+	} else {
+		if (level > LED_FULL)
+			level = LED_FULL;
+		else if (level < 0)
+			level = 0;
+	}
+#else
 	if (level > LED_FULL)
 		level = LED_FULL;
 	else if (level < 0)
 		level = 0;
+#endif
 
 #ifdef CONFIG_BACKLIGHT_SUPPORT_LP8557
 	retval = gpio_request(I2C_SET_FOR_BACKLIGHT, "i2c_set_for_backlight");
@@ -442,6 +461,10 @@ static int mt65xx_leds_probe(struct platform_device *pdev)
 
 		g_leds_data[i]->cdev.brightness_set = mt65xx_led_set;
 		g_leds_data[i]->cdev.blink_set = mt65xx_blink_set;
+#ifdef CONFIG_BACKLIGHT_4095LEVEL_TO_1024PWM_MAPPING
+		if (strcmp(cust_led_list[i].name, "lcd-backlight") == 0)
+			g_leds_data[i]->cdev.max_brightness = 4095;
+#endif
 
 		INIT_WORK(&g_leds_data[i]->work, mt_mt65xx_led_work);
 
@@ -453,7 +476,7 @@ static int mt65xx_leds_probe(struct platform_device *pdev)
 #ifdef CONTROL_BL_TEMPERATURE
 
 	last_level = 0;
-	limit = 255;
+	limit = MT_LED_LCD_MAX_BRIGHTNESS;
 	limit_flag = 0;
 	current_level = 0;
 	pr_debug

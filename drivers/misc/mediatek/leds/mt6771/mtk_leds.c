@@ -750,10 +750,35 @@ void mt_mt65xx_led_work(struct work_struct *work)
 	mutex_unlock(&leds_mutex);
 }
 
+#ifdef CONFIG_BACKLIGHT_4095LEVEL_TO_1024PWM_MAPPING
+/*
+ * Stock 5-segment 12-bit (0..4095) -> 10-bit (0..1023) PWM curve verified from
+ * stock.elf::mt_mt65xx_led_set (0xffffff80088dc63c..0xffffff80088dc708).
+ */
+static unsigned int mt_backlight_4095_to_1024(unsigned int level)
+{
+	if (level == 0)
+		return 0;
+	else if (level <= 11)
+		return (level / 5) + 5;
+	else if (level <= 30)
+		return (level * 36) / 100 + 3;
+	else if (level <= 2047)
+		return (level * 416) / 1000 + 2;
+	else if (level <= 4095)
+		return (level * 835) / 10000 + 683;
+	else
+		return 1023;
+}
+#endif
+
 void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 {
 	struct mt65xx_led_data *led_data =
 	    container_of(led_cdev, struct mt65xx_led_data, cdev);
+#ifdef CONFIG_BACKLIGHT_4095LEVEL_TO_1024PWM_MAPPING
+	unsigned int level_real_set;
+#endif
 	/* unsigned long flags; */
 	/* spin_lock_irqsave(&leds_lock, flags); */
 
@@ -765,6 +790,11 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 				   led_data->level, jiffies);
 			schedule_work(&led_data->work);
 		} else {
+#ifdef CONFIG_BACKLIGHT_4095LEVEL_TO_1024PWM_MAPPING
+			level_real_set = mt_backlight_4095_to_1024(level);
+			pr_debug("TCT_backlight_4096: %s() level=%d, level_real_set=%u\n",
+				 __func__, level, level_real_set);
+#endif
 			if (level != 0
 			    && level * CONFIG_LIGHTNESS_MAPPING_VALUE < 255) {
 				level = 1;
@@ -774,6 +804,10 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 				    255;
 			}
 			backlight_debug_log(led_data->level, level);
+#ifdef CONFIG_BACKLIGHT_4095LEVEL_TO_1024PWM_MAPPING
+			disp_pq_notify_backlight_changed(level_real_set);
+			disp_aal_notify_backlight_changed(level_real_set);
+#else
 			disp_pq_notify_backlight_changed((((1 <<
 					MT_LED_INTERNAL_LEVEL_BIT_CNT)
 							    - 1) * level +
@@ -782,6 +816,7 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 					MT_LED_INTERNAL_LEVEL_BIT_CNT)
 							    - 1) * level +
 							   127) / 255);
+#endif
 		}
 	}
 #else
@@ -793,6 +828,11 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 				   led_data->level, jiffies);
 			schedule_work(&led_data->work);
 		} else {
+#ifdef CONFIG_BACKLIGHT_4095LEVEL_TO_1024PWM_MAPPING
+			level_real_set = mt_backlight_4095_to_1024(level);
+			pr_debug("TCT_backlight_4096: %s() level=%d, level_real_set=%u\n",
+				 __func__, level, level_real_set);
+#endif
 			if (level != 0
 			    && level * CONFIG_LIGHTNESS_MAPPING_VALUE < 255) {
 				level = 1;
@@ -802,6 +842,14 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 				    255;
 			}
 			backlight_debug_log(led_data->level, level);
+#ifdef CONFIG_BACKLIGHT_4095LEVEL_TO_1024PWM_MAPPING
+			disp_pq_notify_backlight_changed(level_real_set);
+			if (led_data->cust.mode == MT65XX_LED_MODE_CUST_BLS_PWM)
+				mt_mt65xx_led_set_cust(&led_data->cust,
+						       level_real_set);
+			else
+				mt_mt65xx_led_set_cust(&led_data->cust, level);
+#else
 			disp_pq_notify_backlight_changed((((1 <<
 					MT_LED_INTERNAL_LEVEL_BIT_CNT)
 						- 1) * level +
@@ -812,6 +860,7 @@ void mt_mt65xx_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 						- 1) * level + 127) / 255));
 			else
 				mt_mt65xx_led_set_cust(&led_data->cust, level);
+#endif
 		}
 	}
 	/* spin_unlock_irqrestore(&leds_lock, flags); */
