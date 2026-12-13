@@ -55,4 +55,13 @@ config OCP96011_I2C
 	  multimedia switch. The OCP96011 supports USB2.0
 	  signal, analog audio, sideband use wires and analog
 	  microphone signal.
+
+config FSA4480_I2C
+	tristate "FSA4480 USB Type-C analog audio switch"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  Support FSA4480 / HL5280 USB Type-C analog audio switch
+	  bridging MTK TCPC and MT6358 ACCDET.
+
 source "drivers/misc/mediatek/typec/tcpc/Kconfig"

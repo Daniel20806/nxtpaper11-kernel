@@ -34,6 +34,9 @@
 #ifdef CONFIG_MTK_VOW_SUPPORT
 #include <mach/vow_api.h>
 #endif
+#if IS_ENABLED(CONFIG_SND_SOC_AW87XXX)
+#include "aw87xxx.h"
+#endif
 
 #include <linux/of_gpio.h>
 #include <linux/gpio.h>
@@ -7708,6 +7711,9 @@ static int mt6358_component_probe(struct snd_soc_component *component)
 				   ARRAY_SIZE(mt6358_pmic_Test_controls));
 	snd_soc_add_component_controls(component, Audio_snd_auxadc_controls,
 				   ARRAY_SIZE(Audio_snd_auxadc_controls));
+#if IS_ENABLED(CONFIG_SND_SOC_AW87XXX)
+	aw87xxx_add_codec_controls(component);
+#endif
 
 	/* here to set  private data */
 	mCodec_data = kzalloc(sizeof(struct mt6358_codec_priv), GFP_KERNEL);

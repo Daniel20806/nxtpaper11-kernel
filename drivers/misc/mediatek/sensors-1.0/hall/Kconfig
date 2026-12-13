@@ -1,0 +1,7 @@
+config TCT_HALL_SWITCH
+	bool "TCL Dual Hall Magnetic Switch Driver"
+	depends on INPUT
+	help
+	  Support dual Hall switches (mediatek,hall_switch_1 and
+	  mediatek,hall_switch_2) reporting EV_KEY pulses and
+	  /sys/class/hall_switch/*/hall_status.

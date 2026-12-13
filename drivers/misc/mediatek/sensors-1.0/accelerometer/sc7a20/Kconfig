@@ -1,0 +1,5 @@
+config MTK_SC7A20
+	bool "SC7A20 for MediaTek package"
+	depends on MTK_SENSOR_SUPPORT
+	help
+	  Enable Silan SC7A20 3-axis accelerometer driver for MTK Sensor 1.0.

@@ -1,0 +1,6 @@
+config TCT_AW9610X_SAR
+	bool "Awinic AW9610X SAR Proximity Sensor Driver"
+	depends on I2C && INPUT
+	help
+	  Support Awinic AW96103/AW96105 SAR proximity sensor with
+	  aw9610x_0.bin firmware loading, aot_cali sysfs, and uevent.

@@ -214,6 +214,7 @@ struct stk3x1x_priv {
 	uint8_t	p_19_r_bc;
 
 	uint32_t als_transmittance;
+	u8 ps_25cm_cali_flag;
 };
 /*----------------------------------------------------------------------------*/
 #ifdef CONFIG_OF
@@ -258,7 +259,7 @@ static int32_t stk3x1x_get_ir_value(struct stk3x1x_priv *obj,
 static int stk3x1x_validate_n_handle(struct i2c_client *client);
 #endif
 static int stk3x1x_init_client(struct i2c_client *client);
-static struct wakeup_source mps_lock;
+static struct wakeup_source *mps_lock;
 
 static DEFINE_MUTEX(run_cali_mutex);
 /*----------------------------------------------------------------------------*/
@@ -1184,11 +1185,11 @@ static int stk3x1x_enable_ps(struct i2c_client *client,
 	if (enable) {
 		stk3x1x_enable_ps_set_thd(obj);
 
-		if (obj->hw->polling_mode_ps == 1)
-			__pm_stay_awake(&mps_lock);
+		if (obj->hw->polling_mode_ps == 1 && mps_lock)
+			__pm_stay_awake(mps_lock);
 	} else {
-		if (obj->hw->polling_mode_ps == 1)
-			__pm_relax(&mps_lock);
+		if (obj->hw->polling_mode_ps == 1 && mps_lock)
+			__pm_relax(mps_lock);
 	}
 
 	if (trc & STK_TRC_DEBUG)
@@ -2347,6 +2348,43 @@ static DRIVER_ATTR_RW(enable);
 static DRIVER_ATTR_RO(alstest);
 static DRIVER_ATTR_RO(alscali);
 /*----------------------------------------------------------------------------*/
+static ssize_t stk_25cm_calibration_show(struct device_driver *ddri, char *buf)
+{
+	if (!stk3x1x_obj)
+		return -ENODEV;
+	return snprintf(buf, PAGE_SIZE, "%d\n", stk3x1x_obj->ps_25cm_cali_flag);
+}
+
+static ssize_t stk_25cm_calibration_store(struct device_driver *ddri,
+					  const char *buf, size_t count)
+{
+	unsigned long long val = 0;
+	int ret;
+
+	if (!stk3x1x_obj)
+		return -ENODEV;
+
+	ret = kstrtoull(buf, 10, &val);
+	if (ret < 0) {
+		APS_ERR("%s: kstrtoull failed: %d\n", __func__, ret);
+		return ret;
+	}
+
+	stk3x1x_obj->ps_25cm_cali_flag = 0;
+	if (val >= 30 && val <= 250) {
+		APS_LOG("%s:success! 25cm offset=%llu\n", __func__, val);
+		atomic_set(&stk3x1x_obj->ps_high_thd_val, (int)val);
+		atomic_set(&stk3x1x_obj->ps_low_thd_val, (int)(val - 15));
+		stk3x1x_obj->ps_25cm_cali_flag = 1;
+		return count;
+	}
+
+	APS_ERR("%s:fail! out of range, 25cm offset=%llu\n", __func__, val);
+	return -1;
+}
+
+static DRIVER_ATTR_RW(stk_25cm_calibration);
+
 static struct driver_attribute *stk3x1x_attr_list[] = {
 	&driver_attr_als,
 	&driver_attr_ps,
@@ -2361,6 +2399,7 @@ static struct driver_attribute *stk3x1x_attr_list[] = {
 	&driver_attr_pscalibration,
 	&driver_attr_pthredcalibration,
 	&driver_attr_ps_offset,
+	&driver_attr_stk_25cm_calibration,
 
 	&driver_attr_enable,
 	&driver_attr_alstest,
@@ -3291,6 +3330,34 @@ static int stk3x1x_i2c_probe(struct i2c_client *client,
 
 	atomic_set(&obj->ps_high_thd_val, obj->hw->ps_threshold_high);
 	atomic_set(&obj->ps_low_thd_val, obj->hw->ps_threshold_low);
+	if (client->dev.of_node) {
+		u32 dt_val = 0;
+
+		if (of_property_read_u32(client->dev.of_node, "stk,state-reg",
+					 &dt_val) == 0)
+			atomic_set(&obj->state_val, dt_val);
+		if (of_property_read_u32(client->dev.of_node, "stk,psctrl-reg",
+					 &dt_val) == 0)
+			atomic_set(&obj->psctrl_val, dt_val);
+		if (of_property_read_u32(client->dev.of_node, "stk,alsctrl-reg",
+					 &dt_val) == 0)
+			atomic_set(&obj->alsctrl_val, dt_val);
+		if (of_property_read_u32(client->dev.of_node, "stk,ledctrl-reg",
+					 &dt_val) == 0)
+			obj->ledctrl_val = (u8)dt_val;
+		if (of_property_read_u32(client->dev.of_node, "stk,wait-reg",
+					 &dt_val) == 0)
+			obj->wait_val = (u8)dt_val;
+		if (of_property_read_u32(client->dev.of_node, "stk,ps-thdh",
+					 &dt_val) == 0)
+			atomic_set(&obj->ps_high_thd_val, dt_val);
+		if (of_property_read_u32(client->dev.of_node, "stk,ps-thdl",
+					 &dt_val) == 0)
+			atomic_set(&obj->ps_low_thd_val, dt_val);
+		if (of_property_read_u32(client->dev.of_node, "stk,transmittance",
+					 &dt_val) == 0 && dt_val > 0)
+			obj->als_transmittance = dt_val;
+	}
 	atomic_set(&obj->recv_reg, 0);
 
 	if (obj->hw->polling_mode_ps == 0)
@@ -3380,7 +3447,7 @@ static int stk3x1x_i2c_probe(struct i2c_client *client,
 	if (obj->hw->polling_mode_ps == 1) {
 		ps_ctl.is_polling_mode = true;
 		ps_ctl.is_report_input_direct = false;
-		wakeup_source_init(&mps_lock, "ps wakelock");
+		mps_lock = wakeup_source_register(NULL, "ps wakelock");
 	} else {
 		ps_ctl.is_polling_mode = false;
 		ps_ctl.is_report_input_direct = true;

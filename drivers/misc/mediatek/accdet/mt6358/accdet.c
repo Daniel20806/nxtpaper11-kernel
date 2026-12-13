@@ -134,6 +134,12 @@ static char accdet_log_buf[1280];
 #define ACCDET_INIT_WAIT_TIMER   (10 * HZ)
 static struct timer_list  accdet_init_timer;
 static void delay_init_timerhandler(struct timer_list *t);
+#if IS_ENABLED(CONFIG_FSA4480_I2C)
+static struct timer_list delay_fsa4480_timer;
+static void delay_fsa4480_timerhandler(struct timer_list *t);
+static int fsa4480_accdet_init_done;
+static int fsa4480_pending_plug;
+#endif
 static struct wakeup_source *accdet_irq_lock;
 static struct wakeup_source *accdet_timer_lock;
 static DEFINE_MUTEX(accdet_eint_irq_sync_mutex);
@@ -1275,10 +1281,46 @@ static void eint_work_callback(void)
 	}
 
 #ifdef CONFIG_ACCDET_EINT
-	enable_irq(accdet_irq);
+	if (accdet_irq)
+		enable_irq(accdet_irq);
 	pr_info("accdet %s enable_irq !!\n", __func__);
 #endif
 }
+
+#if IS_ENABLED(CONFIG_FSA4480_I2C)
+static void delay_fsa4480_timerhandler(struct timer_list *t)
+{
+	pr_info("%s() enter\n", __func__);
+	if (!fsa4480_accdet_init_done || !eint_workqueue) {
+		pr_info("%s() accdet not ready, retry in 500ms\n", __func__);
+		mod_timer(&delay_fsa4480_timer, jiffies + (HZ / 2));
+		return;
+	}
+	cur_eint_state = fsa4480_pending_plug ?
+		EINT_PIN_PLUG_IN : EINT_PIN_PLUG_OUT;
+	pr_info("%s() cur_eint_state=%d\n", __func__, cur_eint_state);
+	queue_work(eint_workqueue, &eint_work);
+}
+
+void accdet_eint_callback_wrapper(int plug_state)
+{
+	pr_info("%s() plug_state=%d\n", __func__, plug_state);
+	cur_eint_state = plug_state ? EINT_PIN_PLUG_IN : EINT_PIN_PLUG_OUT;
+#ifdef CONFIG_ACCDET_EINT
+	if (accdet_irq)
+		disable_irq_nosync(accdet_irq);
+#endif
+	if (!fsa4480_accdet_init_done || !eint_workqueue) {
+		pr_info("%s() accdet not initialized yet, deferring\n",
+			__func__);
+		fsa4480_pending_plug = plug_state;
+		mod_timer(&delay_fsa4480_timer, jiffies + (HZ / 2));
+		return;
+	}
+	queue_work(eint_workqueue, &eint_work);
+}
+EXPORT_SYMBOL_GPL(accdet_eint_callback_wrapper);
+#endif
 
 void accdet_set_debounce(int state, unsigned int debounce)
 {
@@ -2254,6 +2296,9 @@ static inline void accdet_init(void)
 	fast_discharge = false;
 #endif
 #endif
+#if IS_ENABLED(CONFIG_FSA4480_I2C)
+	fsa4480_accdet_init_done = 1;
+#endif
 	pr_info("%s() done.\n", __func__);
 }
 
@@ -2371,6 +2416,9 @@ int mt_accdet_probe(struct platform_device *dev)
 	/* modify timer api for kernel 4.19 */
 	timer_setup(&micbias_timer, dis_micbias_timerhandler, 0);
 	timer_setup(&accdet_init_timer, delay_init_timerhandler, 0);
+#if IS_ENABLED(CONFIG_FSA4480_I2C)
+	timer_setup(&delay_fsa4480_timer, delay_fsa4480_timerhandler, 0);
+#endif
 	micbias_timer.expires = jiffies + MICBIAS_DISABLE_TIMER;
 	accdet_init_timer.expires = jiffies + ACCDET_INIT_WAIT_TIMER;
 	/* the third argument may include TIMER_* flags */

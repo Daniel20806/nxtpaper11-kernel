@@ -11,3 +11,6 @@ endif
 ifeq ($(CONFIG_OCP96011_I2C), y)
 obj-y += ocp96011-i2c.o
 endif
+ifeq ($(CONFIG_FSA4480_I2C), y)
+obj-y += fsa4480-i2c.o
+endif

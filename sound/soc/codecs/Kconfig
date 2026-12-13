@@ -1325,6 +1325,13 @@ config SND_SOC_AW87339
 	  PMIC device which has no speaker protection
 	  function.
 
+config SND_SOC_AW87XXX
+	tristate "AWINIC AW87XXX smart speaker amplifier"
+	depends on I2C
+	help
+	  Config of AWINIC AW87XXX (including AW87559) I2C smart PA
+	  supporting ACF firmware profiles and ALSA mixer controls.
+
 config SND_SOC_LM4857
 	tristate
 
