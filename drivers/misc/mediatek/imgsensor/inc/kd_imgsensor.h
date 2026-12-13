@@ -314,6 +314,9 @@
 #define GC8034_SENSOR_ID                        0x8044
 #define GC8C34_SENSOR_ID                        0x80C4
 #define GC08A3_SENSOR_ID			0x08a3
+#define TSPPHCP1423_HI1336_SENSOR_ID            0x1338
+#define ETERNALS_MAIN_GC08A3_SENSOR_ID          0x08a3
+#define ETERNALS_SUB_GC08A3_SENSOR_ID           0x08a4
 /*SP*/
 #define SP0A19_YUV_SENSOR_ID                    0xA6
 #define SP2518_YUV_SENSOR_ID                    0x53
@@ -598,6 +601,9 @@
 #define SENSOR_DRVNAME_IMX355_MIPI_RAW          "imx355_mipi_raw"
 #define SENSOR_DRVNAME_OV13B10_MIPI_RAW         "ov13b10_mipi_raw"
 #define SENSOR_DRVNAME_OV02B10_MIPI_RAW         "ov02b10_mipi_raw"
+#define SENSOR_DRVNAME_TSPPHCP1423_HI1336_MIPI_RAW "tspphcp1423_hi1336_mipi_raw"
+#define SENSOR_DRVNAME_ETERNALS_MAIN_GC08A3_MIPI_RAW "eternals_main_gc08a3_mipi_raw"
+#define SENSOR_DRVNAME_ETERNALS_SUB_GC08A3_MIPI_RAW "eternals_sub_gc08a3_mipi_raw"
 
 void KD_IMGSENSOR_PROFILE_INIT(void);
 void KD_IMGSENSOR_PROFILE(char *tag);

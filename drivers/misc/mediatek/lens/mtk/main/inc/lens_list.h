@@ -383,4 +383,15 @@ extern int GT9772AF_Release(struct inode *a_pstInode, struct file *a_pstFile);
 extern int GT9772AF_PowerDown(struct i2c_client *pstAF_I2Cclient,
 				int *pAF_Opened);
 extern int GT9772AF_GetFileName(unsigned char *pFileName);
+
+#ifdef CONFIG_MTK_LENS_AW8601XAF_SUPPORT
+extern int AW8601xAF_SetI2Cclient(struct i2c_client *pstAF_I2Cclient,
+				  spinlock_t *pAF_SpinLock, int *pAF_Opened);
+extern long AW8601xAF_Ioctl(struct file *a_pstFile, unsigned int a_u4Command,
+			    unsigned long a_u4Param);
+extern int AW8601xAF_Release(struct inode *a_pstInode, struct file *a_pstFile);
+extern int AW8601xAF_PowerDown(struct i2c_client *pstAF_I2Cclient,
+			       int *pAF_Opened);
+extern int AW8601xAF_GetFileName(unsigned char *pFileName);
+#endif
 #endif

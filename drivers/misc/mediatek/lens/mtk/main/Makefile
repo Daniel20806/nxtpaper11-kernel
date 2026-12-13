@@ -74,4 +74,5 @@ mainaf-y  += common/bu63169af/OIS_user.o
 mainaf-y  += common/bu64253gwzaf/BU64253GWZAF.o
 mainaf-y  += common/gt9768af/GT9768AF.o
 mainaf-y  += common/gt9772af/GT9772AF.o
+mainaf-$(CONFIG_MTK_LENS_AW8601XAF_SUPPORT) += common/aw8601xaf/AW8601xAF.o
 

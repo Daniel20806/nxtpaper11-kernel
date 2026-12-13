@@ -142,6 +142,10 @@ static struct stAF_DrvList g_stAF_DrvList[MAX_NUM_OF_LENS] = {
 	 LC898122AF_Release, LC898122AF_GetFileName, NULL},
 	{1, AFDRV_WV511AAF, WV511AAF_SetI2Cclient, WV511AAF_Ioctl,
 	 WV511AAF_Release, WV511AAF_GetFileName, NULL},
+#ifdef CONFIG_MTK_LENS_AW8601XAF_SUPPORT
+	{1, AFDRV_AW8601XAF, AW8601xAF_SetI2Cclient, AW8601xAF_Ioctl,
+	 AW8601xAF_Release, AW8601xAF_GetFileName, NULL},
+#endif
 };
 
 static struct stAF_DrvList *g_pstAF_CurDrv;
