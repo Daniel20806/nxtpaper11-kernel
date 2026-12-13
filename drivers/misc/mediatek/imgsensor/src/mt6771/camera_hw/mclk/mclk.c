@@ -5,12 +5,8 @@
 
 struct MCLK_PINCTRL_NAMES mclk_pinctrl[MCLK_STATE_MAX_NUM] = {
 	{"off"},
-	{"2mA"},
-	{"4mA"},
-	{"6mA"},
-	{"8mA"},
+	{"on"},
 };
-#define MCLK_STATE_ENABLE MCLK_STATE_ENABLE_4MA
 
 static struct mclk mclk_instance;
 
@@ -88,7 +84,6 @@ static enum IMGSENSOR_RETURN mclk_release(void *pinstance)
 	return IMGSENSOR_RETURN_SUCCESS;
 }
 
-#define _TO_MCLK_STATE(x) (x+1)
 static enum IMGSENSOR_RETURN __mclk_set_drive_current(
 	void *pinstance,
 	enum IMGSENSOR_SENSOR_IDX sensor_idx,
@@ -96,21 +91,9 @@ static enum IMGSENSOR_RETURN __mclk_set_drive_current(
 {
 	struct mclk *pinst = (struct mclk *)pinstance;
 
-	/*pr_debug("%s : sensor_idx %d, drive_current %d\n",
-	 *	__func__,
-	 *	sensor_idx,
-	 *	target_current);
-	 */
-	if (_TO_MCLK_STATE(target_current) < MCLK_STATE_ENABLE_2MA ||
-		_TO_MCLK_STATE(target_current) > MCLK_STATE_ENABLE_8MA) {
-		pr_debug("%s : sensor_idx %d, drive_current %d, set as 4mA\n",
-			__func__,
-			sensor_idx,
-			_TO_MCLK_STATE(target_current));
-		pinst->drive_current[sensor_idx] = MCLK_STATE_ENABLE_4MA;
-	} else
-		pinst->drive_current[sensor_idx] =
-				_TO_MCLK_STATE(target_current);
+	if (sensor_idx >= IMGSENSOR_SENSOR_IDX_MIN_NUM &&
+	    sensor_idx < IMGSENSOR_SENSOR_IDX_MAX_NUM)
+		pinst->drive_current[sensor_idx] = MCLK_STATE_ENABLE;
 	return IMGSENSOR_RETURN_SUCCESS;
 }
 
@@ -157,7 +140,7 @@ static enum IMGSENSOR_RETURN mclk_set(
 
 		mutex_lock(pinst->pmclk_mutex);
 
-		if (!IS_ERR(ppinctrl_state))
+		if (!IS_ERR_OR_NULL(ppinctrl_state))
 			pinctrl_select_state(pinst->ppinctrl, ppinctrl_state);
 		else
 			pr_info(

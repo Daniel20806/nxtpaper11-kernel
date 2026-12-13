@@ -1623,39 +1623,46 @@ static irqreturn_t stk3x1x_eint_handler(int irq, void *desc)
 int stk3x1x_setup_eint(struct i2c_client *client)
 {
 	int ret;
-	struct pinctrl *pinctrl;
-	struct pinctrl_state *pins_default;
-	struct pinctrl_state *pins_cfg;
+	struct pinctrl *pinctrl = NULL;
+	struct pinctrl_state *pins_default = NULL;
+	struct pinctrl_state *pins_cfg = NULL;
 	u32 ints[2] = { 0, 0 };
 
-	/* gpio setting */
+	/* optional pinctrl setting (DTBO alsps@47 may omit pinctrl) */
 	pinctrl = devm_pinctrl_get(&client->dev);
-
 	if (IS_ERR(pinctrl)) {
-		ret = PTR_ERR(pinctrl);
-		APS_ERR("Cannot find alsps pinctrl!\n");
-	}
+		APS_LOG("No alsps pinctrl on DT node (%ld), skipping\n",
+			PTR_ERR(pinctrl));
+		pinctrl = NULL;
+	} else {
+		pins_default = pinctrl_lookup_state(pinctrl, "pin_default");
+		if (IS_ERR(pins_default)) {
+			APS_LOG("No alsps pinctrl pin_default (%ld)\n",
+				PTR_ERR(pins_default));
+			pins_default = NULL;
+		}
 
-	pins_default = pinctrl_lookup_state(pinctrl, "pin_default");
-	if (IS_ERR(pins_default)) {
-		ret = PTR_ERR(pins_default);
-		APS_ERR("Cannot find alsps pinctrl default!\n");
-	}
-
-	pins_cfg = pinctrl_lookup_state(pinctrl, "pin_cfg");
-	if (IS_ERR(pins_cfg)) {
-		ret = PTR_ERR(pins_cfg);
-		APS_ERR("Cannot find alsps pinctrl pin_cfg!\n");
+		pins_cfg = pinctrl_lookup_state(pinctrl, "pin_cfg");
+		if (IS_ERR(pins_cfg)) {
+			APS_LOG("No alsps pinctrl pin_cfg (%ld)\n",
+				PTR_ERR(pins_cfg));
+			pins_cfg = NULL;
+		}
 	}
 
 	/* eint request */
 	if (stk3x1x_obj->irq_node) {
-		of_property_read_u32_array(stk3x1x_obj->irq_node,
-					"debounce", ints, ARRAY_SIZE(ints));
-		gpio_request(ints[0], "p-sensor");
-		gpio_set_debounce(ints[0], ints[1]);
-		pinctrl_select_state(pinctrl, pins_cfg);
-		APS_DBG("ints[0] = %d, ints[1] = %d!!\n", ints[0], ints[1]);
+		if (of_property_read_u32_array(stk3x1x_obj->irq_node,
+					       "debounce", ints,
+					       ARRAY_SIZE(ints)) == 0) {
+			gpio_request(ints[0], "p-sensor");
+			gpio_set_debounce(ints[0], ints[1]);
+			APS_DBG("ints[0] = %d, ints[1] = %d!!\n",
+				ints[0], ints[1]);
+		}
+		if (pinctrl && pins_cfg)
+			pinctrl_select_state(pinctrl, pins_cfg);
+
 		stk3x1x_obj->irq =
 			irq_of_parse_and_map(stk3x1x_obj->irq_node, 0);
 		APS_DBG("stk3x1x_obj->irq = %d\n", stk3x1x_obj->irq);
@@ -3318,7 +3325,10 @@ static int stk3x1x_i2c_probe(struct i2c_client *client,
 	atomic_set(&obj->trace, 0x00);
 	atomic_set(&obj->als_suspend, 0);
 	atomic_set(&obj->init_done, 0);
-	obj->irq_node = client->dev.of_node;
+	obj->irq_node = of_find_compatible_node(NULL, NULL,
+						"mediatek, als-eint");
+	if (!obj->irq_node)
+		obj->irq_node = client->dev.of_node;
 	atomic_set(&obj->state_val, 0);
 	atomic_set(&obj->psctrl_val, 0x30); /*0x31*/
 	atomic_set(&obj->alsctrl_val, 0x39);
