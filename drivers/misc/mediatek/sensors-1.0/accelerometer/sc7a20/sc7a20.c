@@ -20,9 +20,13 @@
 #define SC7A20_DEV_NAME		"sc7a20"
 #define SC7A20_REG_WHO_AM_I	0x0f
 #define SC7A20_WHO_AM_I_VAL	0x11
+#define SC7A20_REG_CFG_1F	0x1f
 #define SC7A20_REG_CTRL1	0x20
 #define SC7A20_REG_CTRL4	0x23
 #define SC7A20_REG_OUT_X_L	0x28
+#define SC7A20_REG_CFG_59	0x59
+#define SC7A20_REG_CHIP_SUBID	0x70
+#define SC7A20_CHIP_SUBID_EXT	0x26
 
 #define SC7A20_ODR_POWER_DOWN	0x00
 #define SC7A20_ODR_10HZ_XYZ	0x27
@@ -30,6 +34,7 @@
 #define SC7A20_ODR_50HZ_XYZ	0x47
 #define SC7A20_ODR_100HZ_XYZ	0x57
 #define SC7A20_ODR_200HZ_XYZ	0x67
+#define SC7A20_CTRL4_BDU_2G	0x80 /* BDU=1, FS=+-2g (stock reg[0x70]==0x26) */
 #define SC7A20_CTRL4_BDU_HR_2G	0x88 /* BDU=1, FS=+-2g, HR=1 (12-bit, 1024 LSB/g) */
 #define SC7A20_SENSITIVITY	1024
 #define SC7A20_AXES_NUM		3
@@ -40,6 +45,7 @@ struct sc7a20_i2c_data {
 	struct hwmsen_convert cvt;
 	struct mutex lock;
 	bool power_on;
+	bool is_sc7a20_ext;
 	int cali_sw[SC7A20_AXES_NUM];
 	u8 odr_reg;
 };
@@ -103,7 +109,7 @@ static int SC7A20_SetBWRate(struct i2c_client *client, u8 odr_reg)
 static int SC7A20_Init(struct i2c_client *client, int reset_cali)
 {
 	struct sc7a20_i2c_data *obj = i2c_get_clientdata(client);
-	u8 chip_id = 0;
+	u8 chip_id = 0, ctrl4 = 0;
 	int ret;
 
 	if (!obj)
@@ -120,29 +126,43 @@ static int SC7A20_Init(struct i2c_client *client, int reset_cali)
 		return -ENODEV;
 	}
 
-	obj->odr_reg = SC7A20_ODR_50HZ_XYZ;
+	obj->odr_reg = SC7A20_ODR_100HZ_XYZ;
 	ret = SC7A20_SetPowerMode(client, false);
 	if (ret < 0)
 		return ret;
 
-	ret = sc7a20_write_reg(client, SC7A20_REG_CTRL4, SC7A20_CTRL4_BDU_HR_2G);
+	if (obj->is_sc7a20_ext) {
+		sc7a20_write_reg(client, SC7A20_REG_CFG_59, 0x04);
+		sc7a20_write_reg(client, SC7A20_REG_CFG_1F, 0x04);
+	}
+
+	ret = sc7a20_read_reg(client, SC7A20_REG_CTRL4, &ctrl4);
+	if (ret < 0)
+		ctrl4 = 0;
+	ctrl4 = (ctrl4 & 0xcf) | (obj->is_sc7a20_ext ?
+				  SC7A20_CTRL4_BDU_2G : SC7A20_CTRL4_BDU_HR_2G);
+	ret = sc7a20_write_reg(client, SC7A20_REG_CTRL4, ctrl4);
 	if (ret < 0)
 		return ret;
 
 	if (reset_cali)
 		memset(obj->cali_sw, 0, sizeof(obj->cali_sw));
 
-	dev_info(&client->dev, "SC7A20 initialized (WHO_AM_I=0x%02x)\n", chip_id);
+	dev_info(&client->dev, "SC7A20 initialized (WHO_AM_I=0x%02x, ext=%d, ctrl4=0x%02x)\n",
+		 chip_id, obj->is_sc7a20_ext, ctrl4);
 	return 0;
 }
 
 static int SC7A20_ReadData(struct i2c_client *client, s16 data[SC7A20_AXES_NUM])
 {
+	struct sc7a20_i2c_data *obj;
 	u8 raw[6];
+	s16 rx, ry, rz;
 	int i, ret;
 
 	if (!client)
 		return -EINVAL;
+	obj = i2c_get_clientdata(client);
 
 	/* Read 6 bytes across OUT_X_L..OUT_Z_H (0x28..0x2d) */
 	for (i = 0; i < 6; i++) {
@@ -152,9 +172,20 @@ static int SC7A20_ReadData(struct i2c_client *client, s16 data[SC7A20_AXES_NUM])
 	}
 
 	/* 12-bit left-justified two's complement -> signed >> 4 */
-	data[0] = (s16)(((u16)raw[1] << 8) | raw[0]) >> 4;
-	data[1] = (s16)(((u16)raw[3] << 8) | raw[2]) >> 4;
-	data[2] = (s16)(((u16)raw[5] << 8) | raw[4]) >> 4;
+	rx = (s16)(((u16)raw[1] << 8) | raw[0]) >> 4;
+	ry = (s16)(((u16)raw[3] << 8) | raw[2]) >> 4;
+	rz = (s16)(((u16)raw[5] << 8) | raw[4]) >> 4;
+
+	/* Stock SC7A20_ReadData axis remap for reg[0x70] == 0x26 variant */
+	if (obj && obj->is_sc7a20_ext) {
+		data[0] = rz;
+		data[1] = rx;
+		data[2] = -ry;
+	} else {
+		data[0] = rx;
+		data[1] = ry;
+		data[2] = rz;
+	}
 	return 0;
 }
 
@@ -388,6 +419,8 @@ static int sc7a20_i2c_probe(struct i2c_client *client,
 	obj->hw = sc7a20_hw;
 	mutex_init(&obj->lock);
 
+	/* Stock sc7a20_i2c_probe hardcodes direction=0 (overrides DT direction=2) */
+	obj->hw->direction = 0;
 	err = hwmsen_get_convert(obj->hw->direction, &obj->cvt);
 	if (err) {
 		dev_err(&client->dev, "invalid direction %d\n",
@@ -397,6 +430,16 @@ static int sc7a20_i2c_probe(struct i2c_client *client,
 
 	i2c_set_clientdata(client, obj);
 	sc7a20_obj = obj;
+
+	{
+		u8 sub_id = 0;
+
+		if (sc7a20_read_reg(client, SC7A20_REG_CHIP_SUBID, &sub_id) == 0 &&
+		    sub_id == SC7A20_CHIP_SUBID_EXT)
+			obj->is_sc7a20_ext = true;
+		dev_info(&client->dev, "sub_id=0x%02x, is_sc7a20_ext=%d\n",
+			 sub_id, obj->is_sc7a20_ext);
+	}
 
 	err = SC7A20_Init(client, 1);
 	if (err) {

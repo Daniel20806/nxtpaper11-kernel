@@ -24,6 +24,19 @@ struct REGULATOR_CTRL regulator_control[REGULATOR_TYPE_MAX_NUM] = {
 	{"vcamio"},
 };
 
+/*
+ * Stock MT6771/MT8788 (eternals_11) DTBO uses legacy supply names where
+ * vcama-supply -> ldo_vcama2 (MAIN/cam0) and vcama_sub-supply -> ldo_vcama1
+ * (SUB/cam1), whereas cam0_vcama / cam1_vcama are swapped in live_merged.dtb.
+ * Match work/stock.elf::regulator_init (12-entry legacy lookup table).
+ */
+static const char * const stock_regulator_names[][REGULATOR_TYPE_MAX_NUM] = {
+	[IMGSENSOR_SENSOR_IDX_MAIN]  = { "vcama",       "vcamd",       "vcamio" },
+	[IMGSENSOR_SENSOR_IDX_SUB]   = { "vcama_sub",   "vcamd_sub",   "vcamio_sub" },
+	[IMGSENSOR_SENSOR_IDX_MAIN2] = { "vcama_main2", "vcamd_main2", "vcamio_main2" },
+	[IMGSENSOR_SENSOR_IDX_SUB2]  = { "vcama_sub2",  "vcamd_sub2",  "vcamio_sub2" },
+};
+
 static struct REGULATOR reg_instance;
 
 static enum IMGSENSOR_RETURN regulator_init(
@@ -31,28 +44,24 @@ static enum IMGSENSOR_RETURN regulator_init(
 	struct IMGSENSOR_HW_DEVICE_COMMON *pcommon)
 {
 	struct REGULATOR *preg = (struct REGULATOR *)pinstance;
-	int type, idx, ret;
-	char str_regulator_name[LENGTH_FOR_SNPRINTF];
+	int type, idx;
+	const char *reg_name;
 
 	for (idx = IMGSENSOR_SENSOR_IDX_MIN_NUM;
 		idx < IMGSENSOR_SENSOR_IDX_MAX_NUM;
 		idx++) {
 		for (type = 0; type < REGULATOR_TYPE_MAX_NUM; type++) {
-			memset(str_regulator_name, 0,
-				sizeof(str_regulator_name));
-			ret = snprintf(str_regulator_name,
-				sizeof(str_regulator_name),
-				"cam%d_%s",
-				idx,
-				regulator_control[type].pregulator_type);
-			if (ret < 0)
-				return ret;
-			preg->pregulator[idx][type] = regulator_get(
+			if (idx < ARRAY_SIZE(stock_regulator_names)) {
+				reg_name = stock_regulator_names[idx][type];
+				preg->pregulator[idx][type] = regulator_get(
 					&pcommon->pplatform_device->dev,
-					str_regulator_name);
-			if (preg->pregulator[idx][type] == NULL)
-				pr_info("regulator[%d][%d]  %s fail!\n",
-						idx, type, str_regulator_name);
+					reg_name);
+				if (preg->pregulator[idx][type] == NULL)
+					pr_info("regulator[%d][%d] %s fail!\n",
+						idx, type, reg_name);
+			} else {
+				preg->pregulator[idx][type] = NULL;
+			}
 			atomic_set(&preg->enable_cnt[idx][type], 0);
 		}
 	}
@@ -171,7 +180,8 @@ static enum IMGSENSOR_RETURN regulator_dump(void *pinstance)
 		for (i = REGULATOR_TYPE_VCAMA;
 		i < REGULATOR_TYPE_MAX_NUM;
 		i++) {
-			if (regulator_is_enabled(preg->pregulator[j][i]) &&
+			if (preg->pregulator[j][i] != NULL &&
+				regulator_is_enabled(preg->pregulator[j][i]) &&
 				atomic_read(&preg->enable_cnt[j][i]) != 0)
 				PK_DBG("index= %d %s = %d\n",
 					j,

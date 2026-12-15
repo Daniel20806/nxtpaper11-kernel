@@ -117,7 +117,7 @@ static struct imgsensor_info_struct imgsensor_info = {
 
 	.mclk = 24,
 	.mipi_lane_num = SENSOR_MIPI_4_LANE,
-	.i2c_addr_table = {0x62, 0x20, 0x22, 0x24, 0xff},
+	.i2c_addr_table = {0x20, 0x62, 0x22, 0x24, 0xff},
 	.i2c_speed = 400,
 };
 
@@ -137,11 +137,11 @@ static struct imgsensor_struct imgsensor = {
 };
 
 static struct SENSOR_WINSIZE_INFO_STRUCT imgsensor_winsize_info[5] = {
-	{ 3264, 2448,   0,   0, 3264, 2448, 1632, 1224, 0, 0, 1632, 1224, 0, 0, 1632, 1224 },
-	{ 3264, 2448,   0,   0, 3264, 2448, 3264, 2448, 0, 0, 3264, 2448, 0, 0, 3264, 2448 },
-	{ 3264, 2448,   0, 306, 3264, 1836, 3264, 1836, 0, 0, 3264, 1836, 0, 0, 3264, 1836 },
-	{ 3264, 2448,   0,   0, 3264, 2448, 1632, 1224, 0, 0, 1632, 1224, 0, 0, 1632, 1224 },
-	{ 3264, 2448, 352, 504, 2560, 1440, 1280,  720, 0, 0, 1280,  720, 0, 0, 1280,  720 },
+	{ 3264, 2448, 0, 0, 3264, 2448, 1632, 1224,   0,   0, 1632, 1224, 0, 0, 1632, 1224 },
+	{ 3264, 2448, 0, 0, 3264, 2448, 3264, 2448,   0,   0, 3264, 2448, 0, 0, 3264, 2448 },
+	{ 3264, 2448, 0, 0, 3264, 2448, 3264, 2448,   0, 314, 3264, 1836, 0, 0, 3264, 1836 },
+	{ 3264, 2448, 0, 0, 3264, 2448, 1632, 1224,   0,   0, 1632, 1224, 0, 0, 1632, 1224 },
+	{ 3264, 2448, 0, 0, 3264, 2448, 1632, 1224, 176, 252, 1280,  720, 0, 0, 1280,  720 },
 };
 
 static kal_uint16 read_cmos_sensor(kal_uint32 addr)
@@ -464,32 +464,42 @@ static void sensor_init(void)
 
 static void preview_setting(void)
 {
+	write_cmos_sensor_8bit(0x0100, 0x00);
 	table_write_cmos_sensor(gc08a3_preview_setting,
 				ARRAY_SIZE(gc08a3_preview_setting));
+	write_cmos_sensor_8bit(0x0100, 0x01);
 }
 
 static void capture_setting(void)
 {
+	write_cmos_sensor_8bit(0x0100, 0x00);
 	table_write_cmos_sensor(gc08a3_capture_setting,
 				ARRAY_SIZE(gc08a3_capture_setting));
+	write_cmos_sensor_8bit(0x0100, 0x01);
 }
 
 static void normal_video_setting(void)
 {
+	write_cmos_sensor_8bit(0x0100, 0x00);
 	table_write_cmos_sensor(gc08a3_normal_video_setting,
 				ARRAY_SIZE(gc08a3_normal_video_setting));
+	write_cmos_sensor_8bit(0x0100, 0x01);
 }
 
 static void hs_video_setting(void)
 {
+	write_cmos_sensor_8bit(0x0100, 0x00);
 	table_write_cmos_sensor(gc08a3_preview_setting,
 				ARRAY_SIZE(gc08a3_preview_setting));
+	write_cmos_sensor_8bit(0x0100, 0x01);
 }
 
 static void slim_video_setting(void)
 {
+	write_cmos_sensor_8bit(0x0100, 0x00);
 	table_write_cmos_sensor(gc08a3_slim_video_setting,
 				ARRAY_SIZE(gc08a3_slim_video_setting));
+	write_cmos_sensor_8bit(0x0100, 0x01);
 }
 
 static kal_uint32 streaming_control(kal_bool enable)

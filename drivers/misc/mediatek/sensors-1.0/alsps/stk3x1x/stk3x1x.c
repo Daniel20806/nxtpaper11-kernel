@@ -689,6 +689,15 @@ int stk3x1x_read_id(struct i2c_client *client)
 	obj->pid = buf[0];
 	APS_DBG("%s: PID=0x%x, VID=0x%x\n", __func__, buf[0], buf[1]);
 
+	/* STK33562 (0x5e) / STK33502 (0x53): skip legacy STK3311 OTP 0x25 read */
+	if (obj->pid == 0x5e || obj->pid == 0x53) {
+		if (obj->pid == 0x5e)
+			obj->als_transmittance = 5500;
+		APS_LOG("%s: STK335x PID=0x%x, VID=0x%x, transmittance=%d\n",
+			__func__, buf[0], buf[1], obj->als_transmittance);
+		return 0;
+	}
+
 	if (obj->pid == STK3310SA_PID || obj->pid == STK3311SA_PID)
 		obj->ledctrl_val &= 0x3F;
 
@@ -738,6 +747,7 @@ int stk3x1x_read_id(struct i2c_client *client)
 	case 0x10:
 	case 0x20:
 	case 0x30:
+	case 0x50:
 		return 0;
 
 	default:
@@ -1749,6 +1759,37 @@ static int stk3x1x_init_client(struct i2c_client *client)
 	if (err) {
 		APS_ERR("write wait error: %d\n", err);
 		return err;
+	}
+
+	/* Stock stk3x1x_init_all_reg STK33562 (0x5e) / STK33502 (0x53) registers */
+	if (obj->pid == 0x5e || obj->pid == 0x53) {
+		static const struct {
+			u8 reg;
+			u8 val;
+		} stk335x_init_regs[] = {
+			{ 0xA0, 0x10 },
+			{ 0xA8, 0x03 },
+			{ 0xA9, 0xE8 },
+			{ 0xAA, 0x0A },
+			{ 0xA1, 0x0F },
+			{ 0xDB, 0x00 },
+			{ 0xF4, 0xC0 },
+			{ 0xFA, 0x01 },
+		};
+		int i;
+
+		for (i = 0; i < ARRAY_SIZE(stk335x_init_regs); i++) {
+			u8 val = stk335x_init_regs[i].val;
+
+			err = stk3x1x_master_send(client,
+						  stk335x_init_regs[i].reg,
+						  &val, 1);
+			if (err < 0) {
+				APS_ERR("write stk335x reg 0x%02x=0x%02x error: %d\n",
+					stk335x_init_regs[i].reg, val, err);
+				return err;
+			}
+		}
 	}
 
 	err = stk3x1x_write_int(client, obj->int_val);

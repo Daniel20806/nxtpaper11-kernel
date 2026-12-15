@@ -501,8 +501,20 @@ ifneq ($(KBUILD_SRC),)
 endif
 
 ifeq ($(cc-name),clang)
+ifneq ($(CLANG_TRIPLE),)
+CLANG_TARGET	:= $(notdir $(CLANG_TRIPLE:%-=%))
+else ifneq ($(CROSS_COMPILE),)
+CLANG_TARGET	:= $(notdir $(CROSS_COMPILE:%-=%))
+endif
+ifneq ($(CLANG_TARGET),)
+# Never pass an Android Bionic userspace triple to Clang for AArch64 kernel
+# builds: Clang 11 emits TLS stack canaries ([TPIDR_EL0, #40]) instead of
+# global __stack_chk_guard, causing immediate NULL+0x28 abort recursion in
+# kaslr_early_init() before start_kernel().
+CLANG_TARGET	:= $(patsubst aarch64-linux-android%,aarch64-linux-gnu,$(CLANG_TARGET))
+CLANG_FLAGS	+= --target=$(CLANG_TARGET)
+endif
 ifneq ($(CROSS_COMPILE),)
-CLANG_FLAGS	+= --target=$(notdir $(CROSS_COMPILE:%-=%))
 GCC_TOOLCHAIN_DIR := $(dir $(shell which $(CROSS_COMPILE)elfedit))
 CLANG_FLAGS	+= --prefix=$(GCC_TOOLCHAIN_DIR)$(notdir $(CROSS_COMPILE))
 GCC_TOOLCHAIN	:= $(realpath $(GCC_TOOLCHAIN_DIR)/..)

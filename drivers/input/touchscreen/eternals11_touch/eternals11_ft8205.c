@@ -652,9 +652,16 @@ static int fts_ts_probe(struct i2c_client *client,
 		}
 	}
 
-	fts_reset_proc(ts, 200);
-
+	/*
+	 * Match stock.elf::fts_ts_probe: reset_gpio is already initialized HIGH;
+	 * read chip ID directly first so we do not glitch an active TDDI panel,
+	 * and only toggle reset_gpio if the initial read fails.
+	 */
 	ret = fts_i2c_read(client, FTS_REG_CHIP_ID_H, &ts->chip_id_h, 1);
+	if (ret < 0 || ts->chip_id_h == 0x00 || ts->chip_id_h == 0xff) {
+		fts_reset_proc(ts, 200);
+		ret = fts_i2c_read(client, FTS_REG_CHIP_ID_H, &ts->chip_id_h, 1);
+	}
 	if (ret < 0) {
 		dev_err(ts->dev, "read chip id failed (%d), aborting probe\n",
 			ret);

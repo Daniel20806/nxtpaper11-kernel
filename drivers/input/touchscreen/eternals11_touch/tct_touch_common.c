@@ -24,11 +24,71 @@ static int grip_mode_state;
 static int charger_mode_state;
 static int glove_mode_state;
 
+#ifdef CONFIG_MTK_FB
+extern char *mtkfb_find_lcm_driver(void);
+#endif
+
+static bool eternals11_tpvendor_match(const char *panel_key)
+{
+	const char *arg, *end, *suffix;
+	size_t token_len, suffix_len;
+
+	if (!saved_command_line)
+		return false;
+
+	arg = strstr(saved_command_line, "driver.tpvendor=");
+	if (!arg)
+		return false;
+
+	arg += strlen("driver.tpvendor=");
+	end = strchr(arg, ' ');
+	token_len = end ? (size_t)(end - arg) : strlen(arg);
+	if (!token_len)
+		return false;
+
+	/* Compare chip suffix (e.g. "ft8205" from "eternals11_ft8205") */
+	suffix = strchr(panel_key, '_');
+	suffix = suffix ? suffix + 1 : panel_key;
+	suffix_len = strlen(suffix);
+	if (token_len < 4 || suffix_len < 4)
+		return false;
+
+	if (strncasecmp(arg, suffix, min(token_len, suffix_len)) == 0) {
+		pr_info("tct_touch: matched %s via driver.tpvendor=%.*s\n",
+			panel_key, (int)token_len, arg);
+		return true;
+	}
+
+	return false;
+}
+
 bool eternals11_touch_panel_match(const char *panel_key)
 {
 	const char *lcm_arg;
+#ifdef CONFIG_MTK_FB
+	const char *lcm_name;
+#endif
 
-	if (!panel_key || !saved_command_line)
+	if (!panel_key)
+		return false;
+
+#ifdef CONFIG_MTK_FB
+	/* Primary source on MT8788/LK: DTB /chosen atag,videolfb LCM name */
+	lcm_name = mtkfb_find_lcm_driver();
+	if (lcm_name && lcm_name[0]) {
+		if (strstr(lcm_name, panel_key) != NULL) {
+			pr_info("tct_touch: matched %s via atag,videolfb (%s)\n",
+				panel_key, lcm_name);
+			return true;
+		}
+		return false;
+	}
+#endif
+
+	if (eternals11_tpvendor_match(panel_key))
+		return true;
+
+	if (!saved_command_line)
 		return false;
 
 	lcm_arg = strstr(saved_command_line, "lcm=");

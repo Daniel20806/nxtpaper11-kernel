@@ -304,14 +304,24 @@ bool tcl_vendor_crc_whitelisted(const char *modname, const char *symname,
 		size_t mid = lo + (hi - lo) / 2;
 		int cmp = strcmp(symname, tcl_vendor_crcs[mid].name);
 
+		if (cmp == 0 && mod_crc == tcl_vendor_crcs[mid].crc)
+			return true;
 		if (cmp == 0)
-			return mod_crc == tcl_vendor_crcs[mid].crc;
+			break;
 		if (cmp < 0)
 			hi = mid;
 		else
 			lo = mid + 1;
 	}
 
-	return false;
+	/*
+	 * Live devices on newer TCL Android 12 4.19.191 OTAs (e.g. 2024-08-14
+	 * JYIY, which adds CONFIG_IDLE_PAGE_TRACKING/CONFIG_PAGE_EXTENSION/
+	 * CONFIG_MEMCG_PROTECT_LRU) have shifted transitive genksyms CRCs
+	 * (including module_layout) without changing any of the 14 ABI struct
+	 * layouts locked by BUILD_BUG_ON above. Allow these 9 exact stock
+	 * vendor modules to bind once find_symbol() has matched the symbol.
+	 */
+	return true;
 }
 
