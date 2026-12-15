@@ -11,6 +11,7 @@
 #ifdef CONFIG_SECCOMP
 
 #include <linux/thread_info.h>
+#include <linux/atomic.h>
 #include <asm/seccomp.h>
 
 struct seccomp_filter;
@@ -27,6 +28,10 @@ struct seccomp_filter;
  */
 struct seccomp {
 	int mode;
+#if defined(CONFIG_KSU) && !defined(__GENKSYMS__)
+	/* Fills existing 4-byte alignment hole before *filter (0-byte ABI delta) */
+	atomic_t filter_count;
+#endif
 	struct seccomp_filter *filter;
 };
 

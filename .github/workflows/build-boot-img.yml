@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: "Output version tag (defaults to v1.0 or short SHA)"
+        description: "Output version tag (defaults to v1.0-<short_sha>)"
         required: false
         default: ""
+      ksun_ref:
+        description: "KernelSU-Next branch or tag (default: legacy)"
+        required: false
+        default: "legacy"
   push:
     branches:
       - main
@@ -14,17 +18,24 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-boot-img:
+  build:
+    name: Build (${{ matrix.variant }})
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - stock
+          - ksun
 
     steps:
       - name: Checkout kernel source
         uses: actions/checkout@v4
 
-      - name: Determine release tag
+      - name: Determine build tag and KernelSU-Next ref
         id: meta
         shell: bash
         run: |
@@ -36,16 +47,22 @@ jobs:
             SHORT_SHA="$(git rev-parse --short=8 HEAD)"
             TAG="v1.0-${SHORT_SHA}"
           fi
-          # Sanitize tag for artifact filename safety
           SAFE_TAG="$(echo "$TAG" | tr -cd 'A-Za-z0-9._-')"
+
+          KSUN_REF="${{ inputs.ksun_ref }}"
+          if [ -z "$KSUN_REF" ]; then
+            KSUN_REF="legacy"
+          fi
+
           echo "tag=${SAFE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "Using build tag: ${SAFE_TAG}"
+          echo "ksun_ref=${KSUN_REF}" >> "$GITHUB_OUTPUT"
+          echo "Variant=${{ matrix.variant }}, Tag=${SAFE_TAG}, KSUN_REF=${KSUN_REF}"
 
       - name: Install host build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential cpio curl flex git kmod \
+            bc bison build-essential ccache cpio curl flex git kmod \
             libelf-dev libncurses5-dev libssl-dev lz4 python3 \
             tar xz-utils zlib1g-dev
 
@@ -80,6 +97,16 @@ jobs:
             "$TC_DIR/gcc32"
           rm -rf "$TC_DIR/gcc64/.git" "$TC_DIR/gcc32/.git"
 
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ${{ runner.os }}-ccache-${{ matrix.variant }}-${{ hashFiles('arch/arm64/configs/eternals_11_defconfig') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-${{ matrix.variant }}-${{ hashFiles('arch/arm64/configs/eternals_11_defconfig') }}-
+            ${{ runner.os }}-ccache-${{ matrix.variant }}-
+            ${{ runner.os }}-ccache-stock-
+
       - name: Verify toolchain versions
         shell: bash
         run: |
@@ -87,23 +114,46 @@ jobs:
           "$TC_DIR/clang-r383902/bin/clang" --version
           "$TC_DIR/clang-r383902/bin/ld.lld" --version
           "$TC_DIR/gcc64/bin/aarch64-linux-android-ld" --version | head -n 2
+          ccache --version | head -n 1
+
+      - name: Integrate KernelSU-Next (ksun variant only)
+        if: matrix.variant == 'ksun'
+        shell: bash
+        run: |
+          set -euo pipefail
+          KSUN_REF="${{ steps.meta.outputs.ksun_ref }}"
+          echo "=== Cloning KernelSU-Next (${KSUN_REF}) ==="
+          git clone https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
+          git -C KernelSU-Next checkout "$KSUN_REF"
+          ln -sf ../KernelSU-Next/kernel drivers/kernelsu
+          grep -q "kernelsu" drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig || sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
       - name: Build Image.gz, modules, and mediatek/eternals_11.dtb
         shell: bash
+        env:
+          CCACHE_MAXSIZE: 2G
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_SLOPPINESS: file_macro,locale,time_macros
         run: |
           set -euo pipefail
           TC_DIR="${{ runner.temp }}/toolchains"
           OUT_DIR="${{ runner.temp }}/out"
-          mkdir -p "$OUT_DIR"
+          export CCACHE_DIR="$HOME/.ccache"
+          mkdir -p "$OUT_DIR" "$CCACHE_DIR"
 
           export PATH="$TC_DIR/clang-r383902/bin:$TC_DIR/gcc64/bin:$TC_DIR/gcc32/bin:$PATH"
           export KBUILD_BUILD_USER="github-actions"
           export KBUILD_BUILD_HOST="nxtpaper11-ci"
 
+          ccache -z
+
           MAKE_ARGS=(
             O="$OUT_DIR"
             ARCH=arm64
-            CC=clang
+            CC="ccache clang"
+            HOSTCC="ccache gcc"
             LLVM=1
             LLVM_IAS=1
             CLANG_TRIPLE=aarch64-linux-gnu-
@@ -121,6 +171,18 @@ jobs:
           echo "=== [1/4] Applying eternals_11_defconfig ==="
           make "${MAKE_ARGS[@]}" eternals_11_defconfig
 
+          if [ "${{ matrix.variant }}" = "ksun" ]; then
+            echo "=== Enabling CONFIG_KSU + CONFIG_KSU_MANUAL_HOOK (non-debug) ==="
+            scripts/config --file "$OUT_DIR/.config" \
+              -e KSU \
+              -e KSU_MANUAL_HOOK \
+              -d KSU_DEBUG \
+              -d KSU_KPROBES_HOOK \
+              -d KSU_SYSCALL_TABLE_HOOK
+            make "${MAKE_ARGS[@]}" olddefconfig
+            grep -E "CONFIG_KSU|CONFIG_OVERLAY_FS" "$OUT_DIR/.config"
+          fi
+
           echo "=== [2/4] Compiling kernel/tcl_vendor_abi.o (23 BUILD_BUG_ON checks) ==="
           make "${MAKE_ARGS[@]}" kernel/tcl_vendor_abi.o
 
@@ -129,6 +191,9 @@ jobs:
 
           echo "=== [4/4] Building mediatek/eternals_11.dtb (with __symbols__) ==="
           make "${MAKE_ARGS[@]}" DTC_FLAGS="-@" mediatek/eternals_11.dtb
+
+          echo "=== ccache statistics ==="
+          ccache -s
 
       - name: Run kernel ABI & safety gate verification
         shell: bash
@@ -144,6 +209,8 @@ jobs:
           OUT_DIR="${{ runner.temp }}/out"
           DIST_DIR="${{ runner.temp }}/dist"
           TAG="${{ steps.meta.outputs.tag }}"
+          VARIANT="${{ matrix.variant }}"
+          BOOT_NAME="nxtpaper11-boot-${TAG}-${VARIANT}.img"
           mkdir -p "$DIST_DIR/modules"
 
           python3 ci/pack_boot_v2.py \
@@ -151,28 +218,62 @@ jobs:
             --kernel "$OUT_DIR/arch/arm64/boot/Image.gz" \
             --ramdisk ci/ramdisk.bin \
             --dtb "$OUT_DIR/arch/arm64/boot/dts/mediatek/eternals_11.dtb" \
-            -o "$DIST_DIR/nxtpaper11-boot-${TAG}.img"
+            -o "$DIST_DIR/${BOOT_NAME}"
 
           cp "$OUT_DIR/arch/arm64/boot/Image.gz" "$DIST_DIR/"
           cp "$OUT_DIR/arch/arm64/boot/dts/mediatek/eternals_11.dtb" "$DIST_DIR/"
           find "$OUT_DIR" -name "*.ko" -exec cp {} "$DIST_DIR/modules/" \;
 
-          (cd "$DIST_DIR" && sha256sum "nxtpaper11-boot-${TAG}.img" Image.gz eternals_11.dtb modules/*.ko > SHA256SUMS.txt)
-          cat "$DIST_DIR/SHA256SUMS.txt"
+          (cd "$DIST_DIR" && sha256sum "${BOOT_NAME}" Image.gz eternals_11.dtb modules/*.ko > "SHA256SUMS-${VARIANT}.txt")
+          cat "$DIST_DIR/SHA256SUMS-${VARIANT}.txt"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: nxtpaper11-boot-${{ steps.meta.outputs.tag }}
+          name: nxtpaper11-boot-${{ steps.meta.outputs.tag }}-${{ matrix.variant }}
           path: ${{ runner.temp }}/dist/
           if-no-files-found: error
 
-      - name: Create GitHub Release on v* tag
-        if: startsWith(github.ref, 'refs/tags/v')
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download stock and ksun build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/artifacts
+
+      - name: Prepare release assets & merged SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          REL_DIR="${{ runner.temp }}/release"
+          ART_DIR="${{ runner.temp }}/artifacts"
+          mkdir -p "$REL_DIR"
+
+          cp "$ART_DIR/nxtpaper11-boot-${TAG}-stock/nxtpaper11-boot-${TAG}-stock.img" "$REL_DIR/"
+          cp "$ART_DIR/nxtpaper11-boot-${TAG}-ksun/nxtpaper11-boot-${TAG}-ksun.img" "$REL_DIR/"
+
+          (
+            cd "$REL_DIR"
+            sha256sum \
+              "nxtpaper11-boot-${TAG}-stock.img" \
+              "nxtpaper11-boot-${TAG}-ksun.img" > SHA256SUMS.txt
+          )
+          cat "$REL_DIR/SHA256SUMS.txt"
+
+      - name: Create GitHub Release with both stock and ksun boot.img
         uses: softprops/action-gh-release@v2
         with:
-          name: "TCL NXTPAPER 11 Kernel ${{ github.ref_name }}"
+          name: "TCL NXTPAPER 11 Kernel ${GITHUB_REF_NAME}"
           generate_release_notes: true
           files: |
-            ${{ runner.temp }}/dist/nxtpaper11-boot-${{ steps.meta.outputs.tag }}.img
-            ${{ runner.temp }}/dist/SHA256SUMS.txt
+            ${{ runner.temp }}/release/nxtpaper11-boot-${{ github.ref_name }}-stock.img
+            ${{ runner.temp }}/release/nxtpaper11-boot-${{ github.ref_name }}-ksun.img
+            ${{ runner.temp }}/release/SHA256SUMS.txt
