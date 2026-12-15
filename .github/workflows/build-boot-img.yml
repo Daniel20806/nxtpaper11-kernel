@@ -1,0 +1,178 @@
+name: Build TCL NXTPAPER 11 boot.img
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Output version tag (defaults to v1.0 or short SHA)"
+        required: false
+        default: ""
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-boot-img:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version_tag }}" ]; then
+            TAG="${{ inputs.version_tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            SHORT_SHA="$(git rev-parse --short=8 HEAD)"
+            TAG="v1.0-${SHORT_SHA}"
+          fi
+          # Sanitize tag for artifact filename safety
+          SAFE_TAG="$(echo "$TAG" | tr -cd 'A-Za-z0-9._-')"
+          echo "tag=${SAFE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Using build tag: ${SAFE_TAG}"
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential cpio curl flex git kmod \
+            libelf-dev libncurses5-dev libssl-dev lz4 python3 \
+            tar xz-utils zlib1g-dev
+
+      - name: Cache Android Clang r383902 & GCC cross toolchains
+        id: cache-toolchains
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/toolchains
+          key: nxtpaper11-tc-clang-r383902-gcc49-lineage19.1-v1
+
+      - name: Download Android Clang 11.0.1 (r383902) & GCC 4.9 binutils
+        if: steps.cache-toolchains.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TC_DIR="${{ runner.temp }}/toolchains"
+          mkdir -p "$TC_DIR/clang-r383902"
+
+          echo "=== Downloading Android Clang 11.0.1 (r383902) ==="
+          curl -fSL --retry 3 --retry-delay 5 \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/android-11.0.0_r28/clang-r383902.tar.gz" \
+            -o "${{ runner.temp }}/clang-r383902.tar.gz"
+          tar -xzf "${{ runner.temp }}/clang-r383902.tar.gz" -C "$TC_DIR/clang-r383902"
+          rm -f "${{ runner.temp }}/clang-r383902.tar.gz"
+
+          echo "=== Cloning LineageOS GCC 4.9 AArch64 & ARM32 binutils ==="
+          git clone --depth=1 -b lineage-19.1 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git \
+            "$TC_DIR/gcc64"
+          git clone --depth=1 -b lineage-19.1 \
+            https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git \
+            "$TC_DIR/gcc32"
+          rm -rf "$TC_DIR/gcc64/.git" "$TC_DIR/gcc32/.git"
+
+      - name: Verify toolchain versions
+        shell: bash
+        run: |
+          TC_DIR="${{ runner.temp }}/toolchains"
+          "$TC_DIR/clang-r383902/bin/clang" --version
+          "$TC_DIR/clang-r383902/bin/ld.lld" --version
+          "$TC_DIR/gcc64/bin/aarch64-linux-android-ld" --version | head -n 2
+
+      - name: Build Image.gz, modules, and mediatek/eternals_11.dtb
+        shell: bash
+        run: |
+          set -euo pipefail
+          TC_DIR="${{ runner.temp }}/toolchains"
+          OUT_DIR="${{ runner.temp }}/out"
+          mkdir -p "$OUT_DIR"
+
+          export PATH="$TC_DIR/clang-r383902/bin:$TC_DIR/gcc64/bin:$TC_DIR/gcc32/bin:$PATH"
+          export KBUILD_BUILD_USER="github-actions"
+          export KBUILD_BUILD_HOST="nxtpaper11-ci"
+
+          MAKE_ARGS=(
+            O="$OUT_DIR"
+            ARCH=arm64
+            CC=clang
+            LLVM=1
+            LLVM_IAS=1
+            CLANG_TRIPLE=aarch64-linux-gnu-
+            CROSS_COMPILE=aarch64-linux-android-
+            CROSS_COMPILE_ARM32=arm-linux-androideabi-
+            LD=ld.lld
+            AR=llvm-ar
+            NM=llvm-nm
+            OBJCOPY=llvm-objcopy
+            OBJDUMP=llvm-objdump
+            STRIP=llvm-strip
+            LOCALVERSION=
+          )
+
+          echo "=== [1/4] Applying eternals_11_defconfig ==="
+          make "${MAKE_ARGS[@]}" eternals_11_defconfig
+
+          echo "=== [2/4] Compiling kernel/tcl_vendor_abi.o (23 BUILD_BUG_ON checks) ==="
+          make "${MAKE_ARGS[@]}" kernel/tcl_vendor_abi.o
+
+          echo "=== [3/4] Building Image.gz and modules ==="
+          make "${MAKE_ARGS[@]}" -j"$(nproc)" Image.gz modules
+
+          echo "=== [4/4] Building mediatek/eternals_11.dtb (with __symbols__) ==="
+          make "${MAKE_ARGS[@]}" DTC_FLAGS="-@" mediatek/eternals_11.dtb
+
+      - name: Run kernel ABI & safety gate verification
+        shell: bash
+        run: |
+          python3 ci/verify_kernel.py \
+            --out-dir "${{ runner.temp }}/out" \
+            --strict-vermagic
+
+      - name: Pack flashable Android Boot Image v2
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="${{ runner.temp }}/out"
+          DIST_DIR="${{ runner.temp }}/dist"
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p "$DIST_DIR/modules"
+
+          python3 ci/pack_boot_v2.py \
+            --hdr ci/boot_hdr_v2.bin \
+            --kernel "$OUT_DIR/arch/arm64/boot/Image.gz" \
+            --ramdisk ci/ramdisk.bin \
+            --dtb "$OUT_DIR/arch/arm64/boot/dts/mediatek/eternals_11.dtb" \
+            -o "$DIST_DIR/nxtpaper11-boot-${TAG}.img"
+
+          cp "$OUT_DIR/arch/arm64/boot/Image.gz" "$DIST_DIR/"
+          cp "$OUT_DIR/arch/arm64/boot/dts/mediatek/eternals_11.dtb" "$DIST_DIR/"
+          find "$OUT_DIR" -name "*.ko" -exec cp {} "$DIST_DIR/modules/" \;
+
+          (cd "$DIST_DIR" && sha256sum "nxtpaper11-boot-${TAG}.img" Image.gz eternals_11.dtb modules/*.ko > SHA256SUMS.txt)
+          cat "$DIST_DIR/SHA256SUMS.txt"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nxtpaper11-boot-${{ steps.meta.outputs.tag }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+
+      - name: Create GitHub Release on v* tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "TCL NXTPAPER 11 Kernel ${{ github.ref_name }}"
+          generate_release_notes: true
+          files: |
+            ${{ runner.temp }}/dist/nxtpaper11-boot-${{ steps.meta.outputs.tag }}.img
+            ${{ runner.temp }}/dist/SHA256SUMS.txt

@@ -77,9 +77,11 @@ __pycache__/
 *.py[cod]
 
 #
-# Keep standard git / GitHub metadata tracked
+# Keep standard git / GitHub metadata & CI boot packaging assets tracked
 #
 !.gitignore
 !.gitattributes
 !.mailmap
 !.github/
+!ci/boot_hdr_v2.bin
+!ci/ramdisk.bin

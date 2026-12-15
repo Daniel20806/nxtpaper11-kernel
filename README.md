@@ -1,107 +1,82 @@
-# TCL NXTPAPER 11 (`9466X` / `eternals_11`) Linux 4.19.191 Clean Base Kernel
+# TCL NXTPAPER 11 (MT8788 / `eternals_11`) Kernel v1.0
 
-Clean baseline kernel source tree for **TCL NXTPAPER 11** (Taiwan / `9466X` / project `eternals_11` / MediaTek **MT8788** / platform `mt6771`, Linux **4.19.191**), reconstructed from TCL's open-source release (`OT_9466_20230605`) without KernelSU or extra patches.
+Production Linux **4.19.191** kernel source tree and automated `boot.img` build pipeline for **TCL NXTPAPER 11** (`9466X` / `eternals_11` / MediaTek MT8788 / `mt6771`, ARM64).
 
-## Target Fingerprint
+## Device Fingerprint
 
 | Item | Value |
 | --- | --- |
 | Device / Project | TCL NXTPAPER 11 (`9466X` / `eternals_11`) |
 | SoC / Platform | MediaTek MT8788 (`mt6771`, ARM64) |
-| Kernel Release (`vermagic`) | `4.19.191-00055-g56543eca947-dirty` |
-| Stock Android OS / SPL | Android `12.0.0` / Security Patch `2023-01` |
-| Boot Image Header | Android Boot Image Header v2 (`pagesize=2048`, standalone DTB) |
+| Kernel Version | Linux `4.19.191` (`eternals_11_defconfig`) |
+| Base Device Tree | `arch/arm64/boot/dts/mediatek/eternals_11.dts` (compiled with `DTC_FLAGS="-@"`, compatible with stock `dtbo.img`) |
+| Boot Image Format | Android Boot Image Header v2 (`pagesize=2048`, standalone DTB) |
 
-## Restored Components (Clean Base)
+## Verified Hardware Status (v1.0)
 
-- **All 3 Stock LCM Panel Drivers** (reconstructed losslessly from stock binary, default `tct_gamma_level = 2`, 1200×2000 @ 550 MHz 4-lane DSI video mode, ±6.0V bias):
-  - `drivers/misc/mediatek/lcm/eternals11_ft8205_xy_inx_fhd_dsi_vdo/` (`esd_check_enable = 0` for clean bring-up baseline)
-  - `drivers/misc/mediatek/lcm/eternals11_hx83102j_zs_inx_fhd_dsi_vdo/`
-  - `drivers/misc/mediatek/lcm/eternals11_icnl9951r_zs_inx_fhd_dsi_vdo/`
-- **Minimal Display Framework Hooks**:
-  - `tct_display_bias_set_vol()` in `lcm_pmic.c` (`dsv_pos` / `dsv_neg`)
-  - `lcd_iovcc_en0_gpio` / `lcd_iovcc_en1_gpio` pinctrl states in `disp_dts_gpio.{c,h}`
-  - `tct_lcm_set_reset_pin()` & `lcd_iovcc_bias_setting()` in `ddp_dsi.c`
-  - `post_suspend` callback & `disp_lcm_post_suspend()` in `lcm_drv.h`, `disp_lcm.{c,h}`, `primary_display.c`, `disp_recovery.c`
-- **Board Base Device Tree**:
-  - `arch/arm64/boot/dts/mediatek/eternals_11.dts` (includes `mt6771.dts` and applies exact board deltas, compiled with `DTC_FLAGS="-@"` so all 233 `/__symbols__` match stock `dtbo.img` `/__fixups__` with zero semantic diff)
-- **Clean Standalone Defconfig**:
-  - `arch/arm64/configs/eternals_11_defconfig` (preserves all 3 `eternals11_*` LCMs, `CONFIG_CUSTOM_KERNEL_IMGSENSOR=""`, `CONFIG_MTK_CAM_CAL=n`, `CONFIG_LOCALVERSION="-00055-g56543eca947-dirty"`, `CONFIG_LOCALVERSION_AUTO=n`)
-- **Minimal Public-Tree Build Fixes**:
-  - Restored `CONFIG_ACCDET_EINT` Kconfig entry and `#ifdef` guards in `drivers/misc/mediatek/accdet/`
-  - Added `#ifdef CONFIG_MMC_BLOCK_IO_LOG` guard for `mtk_btag_pidlog_add_mmc` in `mtk_blocktag.h`
+- **Display & 12-bit Backlight**: All 3 stock LCM panel drivers (`FT8205` / `HX83102J` / `ICNL9951R`, 1200×2000 DSI video mode, ±6.0V bias, `IOVCC` & `post_suspend` hooks) and stock 12-bit 5-segment PWM backlight mapping (`CONFIG_BACKLIGHT_4095LEVEL_TO_1024PWM_MAPPING`).
+- **Touchscreen & T-Pen Stylus**: `FT8205` TDDI touch and active stylus (T-Pen) with stock interrupt/reset sequencing and protocol calibration.
+- **Stock Vendor `.ko` Modules (Wi-Fi / BT / GPS / FM / WMT / FPSGO)**: Full ABI layout compatibility (`struct mutex`, `struct rw_semaphore`, `struct module == 0x3c0`) enforced by 23 compile-time `BUILD_BUG_ON` checks in `kernel/tcl_vendor_abi.c`, cleanly loading all 9 stock `/vendor/lib/modules/*.ko` modules.
+- **Accelerometer (Auto-Rotation)**: `SC7A20` (`reg[0x70] == 0x26` detection, stock init registers, axis remapping, and gravity scaling).
+- **Ambient Light Sensor (Auto-Brightness)**: `STK33562` (`PID=0x5e` / `0x53`, stock 8-register init sequence, and calibrated lux conversion).
+- **Battery & Fuel Gauge**: Stock `GM30` / `MT6358` fuel gauge and charger stack intact (accurate SOC reporting and charging).
+- **Front & Rear Cameras + AF**: Dual `GC08A3` (`eternals_main_gc08a3` & `eternals_sub_gc08a3`) with stock register tables, stream on/off control, crop windows, `AW8601xAF` VCM autofocus, `CAM_CAL` OTP readout, and stock `vcama`/`vcama_sub` AVDD regulator mapping.
 
-## Required Toolchain
+---
 
-Matches the stock kernel build toolchain (do not substitute incompatible versions):
+## GitHub Actions: One-Click `boot.img` Build
 
-- **Clang / LLD**: Android `clang-r383902` (`Android (6443078 based on r383902) clang version 11.0.1`, `LLD 11.0.1`)
-- **Cross Binutils**: `aarch64-linux-android-` (GCC 64-bit) and `arm-linux-androideabi-` (GCC 32-bit)
-- **Flags**: `LLVM=1 LLVM_IAS=1`
-- *(Note for hosts with OpenSSL 3.5+, e.g. Arch Linux)*: pass `HOSTCFLAGS=-DOPENSSL_ENGINE_STUBS` so `scripts/extract-cert` links cleanly.
+This repository includes a self-contained workflow at `.github/workflows/build-boot-img.yml` with pinned Android Clang `11.0.1` (`r383902`) + GCC 4.9 binutils, automated safety gates (`ci/verify_kernel.py`), and pure-Python Header v2 packing (`ci/pack_boot_v2.py`).
 
-## Build Instructions
+### Manual Trigger Steps
+1. Open the repository on GitHub and click the **Actions** tab.
+2. Select **Build TCL NXTPAPER 11 boot.img** from the left sidebar.
+3. Click **Run workflow** → choose branch `main` → optionally enter a `version_tag` (e.g., `v1.0`; defaults to `v1.0-<short_sha>`).
+4. Click **Run workflow** and wait for the build & safety checks to complete.
+5. Download the `nxtpaper11-boot-<tag>` artifact (contains `nxtpaper11-boot-<tag>.img`, `Image.gz`, `eternals_11.dtb`, 7 built `.ko` modules, and `SHA256SUMS.txt`).
 
-Assuming your toolchains live under `../toolchains/{clang-r383902,gcc64,gcc32}` and out-of-tree build directory is `../out`:
+> Pushing a `v*` tag (e.g. `v1.0`) automatically publishes a GitHub Release with the flashable `boot.img` and `SHA256SUMS.txt` attached.
+
+---
+
+## Flashing Instructions (`fastboot`)
+
+> Ensure the bootloader is unlocked and back up your stock `boot` partition before flashing.
 
 ```bash
-export PATH="$PWD/../toolchains/clang-r383902/bin:$PWD/../toolchains/gcc64/bin:$PWD/../toolchains/gcc32/bin:$PATH"
+adb reboot bootloader
+fastboot flash boot nxtpaper11-boot-v1.0.img
+fastboot reboot
+```
+
+---
+
+## Local Build & Packaging Summary
+
+Toolchains required (matching stock & CI):
+- Android Clang `11.0.1` (`r383902`, `LLVM=1 LLVM_IAS=1`)
+- `aarch64-linux-android-4.9` & `arm-linux-androideabi-4.9` binutils
+
+```bash
+export PATH="$TC_DIR/clang-r383902/bin:$TC_DIR/gcc64/bin:$TC_DIR/gcc32/bin:$PATH"
 
 MAKE_ARGS=(
-  O=../out
-  ARCH=arm64
-  CC=clang
-  LLVM=1
-  LLVM_IAS=1
+  O=../out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1
   CLANG_TRIPLE=aarch64-linux-gnu-
   CROSS_COMPILE=aarch64-linux-android-
   CROSS_COMPILE_ARM32=arm-linux-androideabi-
-  LD=ld.lld
-  AR=llvm-ar
-  NM=llvm-nm
-  OBJCOPY=llvm-objcopy
-  OBJDUMP=llvm-objdump
-  STRIP=llvm-strip
-  HOSTCFLAGS=-DOPENSSL_ENGINE_STUBS
+  LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
   LOCALVERSION=
 )
 
-# 1. Configure
 make "${MAKE_ARGS[@]}" eternals_11_defconfig
-
-# 2. Build compressed ARM64 kernel image & base DTB (with __symbols__)
-make "${MAKE_ARGS[@]}" -j"$(nproc)" Image.gz
+make "${MAKE_ARGS[@]}" kernel/tcl_vendor_abi.o
+make "${MAKE_ARGS[@]}" -j"$(nproc)" Image.gz modules
 make "${MAKE_ARGS[@]}" DTC_FLAGS="-@" mediatek/eternals_11.dtb
-```
 
-Outputs:
-- Kernel image: `../out/arch/arm64/boot/Image.gz`
-- Base DTB: `../out/arch/arm64/boot/dts/mediatek/eternals_11.dtb`
-
-## Repacking `boot.img` (Header v2 Reference)
-
-Use **`--base 0x00000000`** with explicit absolute offsets so every Header v2 field—including `second bootloader load address: 0x00000000`—aligns byte-for-byte with stock `boot.img`:
-
-```bash
-mkbootimg \
-  --header_version 2 \
-  --pagesize 2048 \
-  --base 0x00000000 \
-  --kernel_offset 0x40080000 \
-  --ramdisk_offset 0x55000000 \
-  --second_offset 0x00000000 \
-  --tags_offset 0x54000000 \
-  --dtb_offset 0x54000000 \
-  --os_version 12.0.0 \
-  --os_patch_level 2023-01 \
-  --board "" \
-  --cmdline "bootopt=64S3,32N2,64N2 buildvariant=user JRD_VERSION_MARK_BJYAJ0J0DM00" \
+python3 ci/verify_kernel.py --out-dir ../out --strict-vermagic
+python3 ci/pack_boot_v2.py \
   --kernel ../out/arch/arm64/boot/Image.gz \
-  --ramdisk <path/to/stock_ramdisk> \
   --dtb ../out/arch/arm64/boot/dts/mediatek/eternals_11.dtb \
-  -o boot_repacked.img
+  -o ../out/nxtpaper11-boot-v1.0.img
 ```
-
-## Notes
-
-- Peripheral drivers stripped from the vendor release (FT8205/HX83102/ICNL9951R touch, AW87XXX PA, AW9610X SAR, FSA4480, RT9471 slave charger, camera sensors, etc.) are intentionally omitted in this clean base and will be ported incrementally in subsequent branches.
