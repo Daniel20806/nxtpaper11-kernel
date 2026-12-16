@@ -190,6 +190,8 @@ static int mt_charger_online(struct mt_charger *mtk_chg)
 		//boot_mode = get_boot_mode();
 		if (boot_mode == KERNEL_POWER_OFF_CHARGING_BOOT ||
 		    boot_mode == LOW_POWER_OFF_CHARGING_BOOT) {
+			if (battery_get_vbus() > 4400)
+				return 0;
 			pr_notice("%s: Unplug Charger/USB\n", __func__);
 			pr_notice("%s: system_state=%d\n", __func__,
 				system_state);

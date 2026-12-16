@@ -67,6 +67,7 @@ struct tct_pogo_v2 {
 
 	struct delayed_work pogo_id_work;
 	bool keyboard_present;
+	bool shutting_down;
 	enum pogo_fsm_state fsm;
 };
 
@@ -157,15 +158,20 @@ static void pogo_id_work(struct work_struct *work)
 	int i, low_cnt = 0;
 	bool connected;
 
-	if (!gpio_is_valid(pogo->pogo_id_gpio))
+	if (READ_ONCE(pogo->shutting_down) || !gpio_is_valid(pogo->pogo_id_gpio))
 		return;
 
 	/* Stock 50ms x 10 debounce: active-low pogo_id indicates dock/keyboard attached */
 	for (i = 0; i < 10; i++) {
+		if (READ_ONCE(pogo->shutting_down))
+			return;
 		if (gpio_get_value_cansleep(pogo->pogo_id_gpio) == 0)
 			low_cnt++;
 		msleep(50);
 	}
+
+	if (READ_ONCE(pogo->shutting_down))
+		return;
 
 	connected = (low_cnt >= 8);
 
@@ -396,9 +402,18 @@ static void pogo_shutdown(struct platform_device *pdev)
 	if (!pogo)
 		return;
 
-	pogo_free_interrupts(pogo);
-	cancel_delayed_work_sync(&pogo->pogo_id_work);
-	SetPogoPin(POGO_PIN_VPOWER_OUT_EN, 0);
+	/*
+	 * Match stock.elf::pogo_shutdown (0xffffff8008b6a674): lightweight
+	 * disable_irq() without free_irq() or shutdown-time kobject uevents.
+	 */
+	WRITE_ONCE(pogo->shutting_down, true);
+	if (pogo->pogo_id_irq > 0)
+		disable_irq(pogo->pogo_id_irq);
+	if (pogo->vbus_con_det_irq > 0)
+		disable_irq(pogo->vbus_con_det_irq);
+	if (pogo->vdock_in_det_irq > 0)
+		disable_irq(pogo->vdock_in_det_irq);
+	cancel_delayed_work(&pogo->pogo_id_work);
 }
 
 static const struct of_device_id pogo_v2_of_match[] = {

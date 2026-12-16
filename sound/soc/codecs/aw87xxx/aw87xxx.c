@@ -809,12 +809,27 @@ static int aw87xxx_i2c_remove(struct i2c_client *client)
 static void aw87xxx_i2c_shutdown(struct i2c_client *client)
 {
 	struct aw87xxx *aw = i2c_get_clientdata(client);
+	int ret;
 
 	if (!aw)
 		return;
 
+	/*
+	 * Never call aw87xxx_ensure_acf_loaded() / request_firmware() during
+	 * device_shutdown(): mmc_bus_shutdown() has already quiesced mmcblk0
+	 * and powered off eMMC, so any VFS read of /vendor/firmware/aw87xxx_acf.bin
+	 * deadlocks both reboot and poweroff in TASK_UNINTERRUPTIBLE state.
+	 */
 	mutex_lock(&aw->reg_lock);
-	aw87xxx_update_profile_locked(aw, 0); /* Off */
+	if (aw->acf_loaded && aw->profs[AW_ACF_PROF_OFF].valid)
+		ret = aw87xxx_dev_reg_update(aw,
+				&aw->profs[AW_ACF_PROF_OFF].reg_data);
+	else
+		ret = aw87xxx_i2c_write_byte(aw, AW87XXX_REG_SYSCTRL, 0x00);
+	if (ret == 0) {
+		aw->hwen_status = false;
+		aw->current_prof = 0; /* Off */
+	}
 	mutex_unlock(&aw->reg_lock);
 }
 

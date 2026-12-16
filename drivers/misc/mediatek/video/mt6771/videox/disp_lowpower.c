@@ -1238,6 +1238,27 @@ void primary_display_sodi_rule_init(void)
 #endif
 }
 
+#ifndef CONFIG_MTK_BOOT
+static unsigned int disp_lp_get_boot_mode(void)
+{
+	struct device_node *chosen;
+	const u32 *prop;
+	int len = 0;
+	unsigned int boot_mode = NORMAL_BOOT;
+
+	chosen = of_find_node_by_path("/chosen");
+	if (!chosen)
+		return NORMAL_BOOT;
+
+	prop = of_get_property(chosen, "atag,boot", &len);
+	if (prop && len >= (int)(3 * sizeof(u32)))
+		boot_mode = prop[2];
+	of_node_put(chosen);
+
+	return boot_mode;
+}
+#endif
+
 int primary_display_lowpower_init(void)
 {
 	struct LCM_PARAMS *params;
@@ -1249,6 +1270,8 @@ int primary_display_lowpower_init(void)
 	if (disp_helper_get_option(DISP_OPT_IDLE_MGR)
 #ifdef CONFIG_MTK_BOOT
 		&& get_boot_mode() == NORMAL_BOOT
+#else
+		&& disp_lp_get_boot_mode() == NORMAL_BOOT
 #endif
 		)
 		primary_display_idlemgr_init();

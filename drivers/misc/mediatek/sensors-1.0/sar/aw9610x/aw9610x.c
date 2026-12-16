@@ -27,6 +27,7 @@
 #define AW9610X_REG_SCANCTRL0		0x0000
 #define AW9610X_REG_STAT0		0x0090
 #define AW9610X_REG_CMD			0xf008
+#define AW9610X_CMD_SLEEP		0x00000002U
 #define AW9610X_REG_IRQSRC		0xf080
 #define AW9610X_REG_IRQEN		0xf084
 #define AW9610X_REG_RSTNALL		0xff18
@@ -463,6 +464,20 @@ static int aw9610x_i2c_remove(struct i2c_client *client)
 	return 0;
 }
 
+static void aw9610x_i2c_shutdown(struct i2c_client *client)
+{
+	struct aw9610x *aw = i2c_get_clientdata(client);
+
+	if (!aw)
+		return;
+
+	if (aw->irq > 0)
+		disable_irq(aw->irq);
+
+	/* Match stock.elf::aw9610x_i2c_shutdown (0xffffff800875b934): sleep */
+	aw9610x_i2c_write(aw, AW9610X_REG_CMD, AW9610X_CMD_SLEEP);
+}
+
 static const struct i2c_device_id aw9610x_i2c_id[] = {
 	{ AW9610X_I2C_NAME, 0 },
 	{ }
@@ -483,6 +498,7 @@ static struct i2c_driver aw9610x_i2c_driver = {
 	},
 	.probe = aw9610x_i2c_probe,
 	.remove = aw9610x_i2c_remove,
+	.shutdown = aw9610x_i2c_shutdown,
 	.id_table = aw9610x_i2c_id,
 };
 
