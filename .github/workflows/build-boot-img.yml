@@ -7,10 +7,6 @@ on:
         description: "Output version tag (defaults to <latest_tag>-<short_sha>)"
         required: false
         default: ""
-      kp_version:
-        description: "bmax121/KernelPatch release tag (default: latest)"
-        required: false
-        default: "latest"
   push:
     branches:
       - main
@@ -22,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    name: Build (stock + apatch)
+    name: Build (stock)
     runs-on: ubuntu-22.04
 
     steps:
@@ -31,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Determine build tag and KernelPatch version
+      - name: Determine build tag
         id: meta
         shell: bash
         run: |
@@ -46,14 +42,8 @@ jobs:
           fi
           SAFE_TAG="$(echo "$TAG" | tr -cd 'A-Za-z0-9._-')"
 
-          KP_VER="$(echo "${{ inputs.kp_version }}" | tr -cd 'A-Za-z0-9._-')"
-          if [ -z "$KP_VER" ]; then
-            KP_VER="latest"
-          fi
-
           echo "tag=${SAFE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "kp_version=${KP_VER}" >> "$GITHUB_OUTPUT"
-          echo "Tag=${SAFE_TAG}, KernelPatch=${KP_VER}"
+          echo "Tag=${SAFE_TAG}"
 
       - name: Install host build dependencies
         run: |
@@ -177,7 +167,7 @@ jobs:
             --out-dir "${{ runner.temp }}/out" \
             --strict-vermagic | tee "$DIST_DIR/verify_kernel.log"
 
-      - name: Pack stock Android Boot Image v2
+      - name: Pack stock Android Boot Image v2 & generate SHA256SUMS.txt
         shell: bash
         run: |
           set -euo pipefail
@@ -196,76 +186,9 @@ jobs:
 
           cp "$OUT_DIR/arch/arm64/boot/dts/mediatek/eternals_11.dtb" "$DIST_DIR/"
 
-      - name: Patch Image with KernelPatch & pack APatch boot.img
-        id: apatch
-        shell: bash
-        env:
-          APATCH_SUPERKEY: ${{ secrets.APATCH_SUPERKEY }}
-          KP_VERSION: ${{ steps.meta.outputs.kp_version }}
-          TAG: ${{ steps.meta.outputs.tag }}
-        run: |
-          set -euo pipefail
-          OUT_DIR="${{ runner.temp }}/out"
-          DIST_DIR="${{ runner.temp }}/dist"
-          KP_DIR="${{ runner.temp }}/kernelpatch"
-
-          if [ -z "${APATCH_SUPERKEY:-}" ]; then
-            echo "::warning::secrets.APATCH_SUPERKEY is not set; skipping APatch boot.img generation. Stock boot.img remains available."
-            echo "built=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          mkdir -p "$KP_DIR"
-          if [ "$KP_VERSION" = "latest" ]; then
-            BASE_URL="https://github.com/bmax121/KernelPatch/releases/latest/download"
-          else
-            BASE_URL="https://github.com/bmax121/KernelPatch/releases/download/${KP_VERSION}"
-          fi
-
-          echo "=== Downloading KernelPatch (${KP_VERSION}) kptools-linux & kpimg-android ==="
-          curl -fSL --retry 3 --retry-delay 5 "${BASE_URL}/kptools-linux" -o "$KP_DIR/kptools-linux"
-          curl -fSL --retry 3 --retry-delay 5 "${BASE_URL}/kpimg-android" -o "$KP_DIR/kpimg-android"
-          chmod +x "$KP_DIR/kptools-linux"
-
-          echo "=== Checking kptools-linux CLI flags & versions ==="
-          "$KP_DIR/kptools-linux" --help | head -n 30
-          echo "kptools version: $("$KP_DIR/kptools-linux" -v)"
-          echo "kpimg version:   $("$KP_DIR/kptools-linux" -v -k "$KP_DIR/kpimg-android")"
-
-          echo "=== Patching uncompressed arch/arm64/boot/Image ==="
-          "$KP_DIR/kptools-linux" -p \
-            -i "$OUT_DIR/arch/arm64/boot/Image" \
-            -k "$KP_DIR/kpimg-android" \
-            -S "$APATCH_SUPERKEY" \
-            -o "$KP_DIR/Image.apatch" 2>&1 | sed -E 's/(superkey[=: ]+).*/\1[REDACTED]/I'
-
-          gzip -9 -c "$KP_DIR/Image.apatch" > "$KP_DIR/Image.apatch.gz"
-
-          APATCH_BOOT="nxtpaper11-boot-${TAG}-apatch.img"
-          python3 ci/pack_boot_v2.py \
-            --hdr ci/boot_hdr_v2.bin \
-            --kernel "$KP_DIR/Image.apatch.gz" \
-            --ramdisk ci/ramdisk.bin \
-            --dtb "$OUT_DIR/arch/arm64/boot/dts/mediatek/eternals_11.dtb" \
-            -o "$DIST_DIR/${APATCH_BOOT}"
-
-          rm -rf "$KP_DIR"
-          echo "built=true" >> "$GITHUB_OUTPUT"
-
-      - name: Generate SHA256SUMS.txt
-        shell: bash
-        run: |
-          set -euo pipefail
-          DIST_DIR="${{ runner.temp }}/dist"
-          TAG="${{ steps.meta.outputs.tag }}"
           (
             cd "$DIST_DIR"
-            FILES=("nxtpaper11-boot-${TAG}-stock.img")
-            if [ -f "nxtpaper11-boot-${TAG}-apatch.img" ]; then
-              FILES+=("nxtpaper11-boot-${TAG}-apatch.img")
-            fi
-            FILES+=("eternals_11.dtb")
-            sha256sum "${FILES[@]}" > SHA256SUMS.txt
+            sha256sum "${BOOT_NAME}" eternals_11.dtb > SHA256SUMS.txt
           )
           cat "$DIST_DIR/SHA256SUMS.txt"
 
@@ -299,15 +222,13 @@ jobs:
           ls -lh "$REL_DIR"
           (cd "$REL_DIR" && sha256sum -c SHA256SUMS.txt)
 
-      - name: Create GitHub Release (stock + apatch)
+      - name: Create GitHub Release (stock)
         uses: softprops/action-gh-release@v2
         with:
           name: "TCL NXTPAPER 11 Kernel ${{ github.ref_name }}"
           generate_release_notes: true
           files: |
             ${{ runner.temp }}/release/nxtpaper11-boot-${{ github.ref_name }}-stock.img
-            ${{ runner.temp }}/release/nxtpaper11-boot-${{ github.ref_name }}-apatch.img
             ${{ runner.temp }}/release/eternals_11.dtb
             ${{ runner.temp }}/release/verify_kernel.log
             ${{ runner.temp }}/release/SHA256SUMS.txt
-          fail_on_unmatched_files: false
