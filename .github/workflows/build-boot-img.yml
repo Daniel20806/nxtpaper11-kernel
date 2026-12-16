@@ -208,6 +208,11 @@ jobs:
       contents: write
 
     steps:
+      - name: Checkout repository (for tag annotations & commit changelog)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -222,10 +227,24 @@ jobs:
           ls -lh "$REL_DIR"
           (cd "$REL_DIR" && sha256sum -c SHA256SUMS.txt)
 
+      - name: Generate structured release notes
+        shell: bash
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 ci/generate_release_notes.py \
+            --tag "${{ github.ref_name }}" \
+            --sha256-file "${{ runner.temp }}/release/SHA256SUMS.txt" \
+            --asset-dir "${{ runner.temp }}/release" \
+            -o "${{ runner.temp }}/release_notes.md"
+          cat "${{ runner.temp }}/release_notes.md"
+
       - name: Create GitHub Release (stock)
         uses: softprops/action-gh-release@v2
         with:
           name: "TCL NXTPAPER 11 Kernel ${{ github.ref_name }}"
+          body_path: ${{ runner.temp }}/release_notes.md
           generate_release_notes: true
           files: |
             ${{ runner.temp }}/release/nxtpaper11-boot-${{ github.ref_name }}-stock.img

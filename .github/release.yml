@@ -1,0 +1,46 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - skip-changelog
+      - chore
+      - duplicate
+      - invalid
+      - wontfix
+    authors:
+      - dependabot
+      - github-actions
+
+  categories:
+    - title: "✨ Features & Subsystems"
+      labels:
+        - feat
+        - feature
+        - enhancement
+        - erofs
+        - rekernel
+    - title: "⚡ Performance & Memory (mm/vmalloc)"
+      labels:
+        - perf
+        - performance
+        - mm
+        - vmalloc
+    - title: "🐛 Bug Fixes & Hardware Stability"
+      labels:
+        - fix
+        - bug
+        - bugfix
+        - stability
+    - title: "⚙️ Kernel Config & Networking"
+      labels:
+        - config
+        - defconfig
+        - network
+    - title: "🔧 CI & Build System"
+      labels:
+        - ci
+        - build
+        - workflow
+    - title: "📝 Other Changes"
+      labels:
+        - "*"
