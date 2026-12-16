@@ -84,6 +84,9 @@
 #include "binder_alloc.h"
 #include "binder_internal.h"
 #include "binder_trace.h"
+#ifdef CONFIG_REKERNEL
+#include "rekernel/rekernel.h"
+#endif
 
 static HLIST_HEAD(binder_deferred_list);
 static DEFINE_MUTEX(binder_deferred_lock);
@@ -2902,6 +2905,12 @@ static bool binder_proc_transaction(struct binder_transaction *t,
 	struct binder_priority node_prio;
 	bool oneway = !!(t->flags & TF_ONE_WAY);
 	bool pending_async = false;
+#ifdef CONFIG_REKERNEL
+	bool rk_report = false;
+	pid_t rk_from_pid = 0, rk_target_pid = 0;
+	uid_t rk_from_uid = 0, rk_target_uid = 0;
+	unsigned int rk_code = 0;
+#endif
 
 	BUG_ON(!node);
 	binder_node_lock(node);
@@ -2924,6 +2933,26 @@ static bool binder_proc_transaction(struct binder_transaction *t,
 		binder_node_unlock(node);
 		return false;
 	}
+
+#ifdef CONFIG_REKERNEL
+	if (rekernel_is_ready() && proc->tsk &&
+	    !(proc->tsk->flags & PF_EXITING) &&
+	    rekernel_is_frozen_task(proc->tsk)) {
+		struct binder_thread *rk_from = t->from;
+		struct task_struct *rk_from_task =
+			(rk_from && rk_from->task) ? rk_from->task : current;
+
+		rk_target_pid = proc->pid;
+		rk_target_uid = rekernel_task_uid(proc->tsk);
+		if (rk_target_uid >= REKERNEL_MIN_USERAPP_UID) {
+			rk_from_pid = (rk_from && rk_from->proc) ?
+				rk_from->proc->pid : current->tgid;
+			rk_from_uid = rekernel_task_uid(rk_from_task);
+			rk_code = t->code;
+			rk_report = (rk_from_pid != rk_target_pid);
+		}
+	}
+#endif
 
 	if (!thread && !pending_async)
 		thread = binder_select_thread_ilocked(proc);
@@ -2948,6 +2977,13 @@ static bool binder_proc_transaction(struct binder_transaction *t,
 
 	binder_inner_proc_unlock(proc);
 	binder_node_unlock(node);
+
+#ifdef CONFIG_REKERNEL
+	if (unlikely(rk_report))
+		rekernel_enqueue_binder_txn(rk_from_pid, rk_from_uid,
+					    rk_target_pid, rk_target_uid,
+					    oneway, rk_code);
+#endif
 
 	return true;
 }
@@ -3581,6 +3617,12 @@ static void binder_transaction(struct binder_proc *proc,
 	t->work.type = BINDER_WORK_TRANSACTION;
 
 	if (reply) {
+#ifdef CONFIG_REKERNEL
+		bool rk_report = false;
+		pid_t rk_from_pid = 0, rk_target_pid = 0;
+		uid_t rk_from_uid = 0, rk_target_uid = 0;
+		unsigned int rk_code = t->code;
+#endif
 		binder_enqueue_thread_work(thread, tcomplete);
 		binder_inner_proc_lock(target_proc);
 		if (target_thread->is_dead) {
@@ -3588,10 +3630,31 @@ static void binder_transaction(struct binder_proc *proc,
 			goto err_dead_proc_or_thread;
 		}
 		BUG_ON(t->buffer->async_transaction != 0);
+#ifdef CONFIG_REKERNEL
+		if (rekernel_is_ready() && target_proc->tsk &&
+		    !(target_proc->tsk->flags & PF_EXITING) &&
+		    rekernel_is_frozen_task(target_proc->tsk)) {
+			rk_target_pid = target_proc->pid;
+			rk_target_uid = rekernel_task_uid(target_proc->tsk);
+			if (rk_target_uid >= REKERNEL_MIN_USERAPP_UID) {
+				rk_from_pid = proc->pid;
+				rk_from_uid = proc->tsk ?
+					rekernel_task_uid(proc->tsk) :
+					rekernel_task_uid(current);
+				rk_report = (rk_from_pid != rk_target_pid);
+			}
+		}
+#endif
 		binder_pop_transaction_ilocked(target_thread, in_reply_to);
 		binder_enqueue_thread_work_ilocked(target_thread, &t->work);
 		binder_inner_proc_unlock(target_proc);
 		wake_up_interruptible_sync(&target_thread->wait);
+#ifdef CONFIG_REKERNEL
+		if (unlikely(rk_report))
+			rekernel_enqueue_binder_reply(rk_from_pid, rk_from_uid,
+						      rk_target_pid, rk_target_uid,
+						      rk_code);
+#endif
 
 #ifdef CONFIG_MTK_TASK_TURBO
 		if (thread->task && in_reply_to->inherit_task == thread->task) {

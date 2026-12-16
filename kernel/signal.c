@@ -54,6 +54,9 @@
 #include <asm/siginfo.h>
 #include <asm/cacheflush.h>
 #include "audit.h"	/* audit_signal_info() */
+#ifdef CONFIG_REKERNEL
+#include "../drivers/android/rekernel/rekernel.h"
+#endif
 
 /*
  * SLAB caches for signal bits.
@@ -1271,6 +1274,9 @@ int do_send_sig_info(int sig, struct siginfo *info, struct task_struct *p,
 	unsigned long flags;
 	int ret = -ESRCH;
 
+#ifdef CONFIG_REKERNEL
+	rekernel_report_signal(sig, p);
+#endif
 	if (lock_task_sighand(p, &flags)) {
 		ret = send_signal(sig, info, p, type);
 		unlock_task_sighand(p, &flags);

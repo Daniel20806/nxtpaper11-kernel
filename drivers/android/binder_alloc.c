@@ -33,6 +33,9 @@
 #include <linux/highmem.h>
 #include "binder_alloc.h"
 #include "binder_trace.h"
+#ifdef CONFIG_REKERNEL
+#include "rekernel/rekernel.h"
+#endif
 
 struct list_lru binder_alloc_lru;
 
@@ -429,6 +432,9 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC,
 			     "%d: binder_alloc_buf size %zd failed, no async space left\n",
 			      alloc->pid, size);
+#ifdef CONFIG_REKERNEL
+		rekernel_report_binder_buf_full(alloc->pid, pid);
+#endif
 		return ERR_PTR(-ENOSPC);
 	}
 
@@ -539,6 +545,11 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC_ASYNC,
 			     "%d: binder_alloc_buf size %zd async free %zd\n",
 			      alloc->pid, size, alloc->free_async_space);
+#ifdef CONFIG_REKERNEL
+		if (alloc->free_async_space < 3 * (size + sizeof(struct binder_buffer)) ||
+		    alloc->free_async_space < alloc->buffer_size / 10)
+			rekernel_report_binder_buf_full(alloc->pid, pid);
+#endif
 		if (alloc->free_async_space < alloc->buffer_size / 10) {
 			/*
 			 * Start detecting spammers once we have less than 20%

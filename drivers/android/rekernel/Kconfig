@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0
+config REKERNEL
+	bool "Re:Kernel freezer IPC/signal notifier support"
+	depends on ANDROID_BINDER_IPC && NET
+	default n
+	help
+	  Enable built-in Re:Kernel support for notifying userspace freezer
+	  managers (e.g., NoActive) via Netlink when Binder transactions or
+	  critical signals target frozen user apps. Uses a fixed-size async
+	  ring buffer and dedicated ordered workqueue so hook paths never
+	  sleep, allocate memory, or invoke netlink_unicast() inline.

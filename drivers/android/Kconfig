@@ -63,6 +63,8 @@ config ANDROID_BINDER_USER_TRACKING
 	  checked whether it executed overtime.
 	  If yes, printing out the detailed info.
 
+source "drivers/android/rekernel/Kconfig"
+
 endif # if ANDROID
 
 endmenu
