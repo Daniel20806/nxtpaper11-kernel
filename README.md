@@ -1,6 +1,6 @@
-# TCL NXTPAPER 11 (MT8788 / `eternals_11`) Kernel v1.0
+# TCL NXTPAPER 11 (MT8788 / `eternals_11`) Kernel
 
-Production Linux **4.19.191** kernel source tree and automated `boot.img` build pipeline for **TCL NXTPAPER 11** (`9466X` / `eternals_11` / MediaTek MT8788 / `mt6771`, ARM64).
+Production Linux **4.19.191** kernel source tree and automated `boot.img` build pipeline (**stock + APatch**) for **TCL NXTPAPER 11** (`9466X` / `eternals_11` / MediaTek MT8788 / `mt6771`, ARM64).
 
 ## Device Fingerprint
 
@@ -31,11 +31,16 @@ This repository includes a self-contained workflow at `.github/workflows/build-b
 ### Manual Trigger Steps
 1. Open the repository on GitHub and click the **Actions** tab.
 2. Select **Build TCL NXTPAPER 11 boot.img** from the left sidebar.
-3. Click **Run workflow** → choose branch `main` → optionally enter a `version_tag` (e.g., `v1.0`; defaults to `v1.0-<short_sha>`).
-4. Click **Run workflow** and wait for the build & safety checks to complete.
-5. Download the `nxtpaper11-boot-<tag>` artifact (contains `nxtpaper11-boot-<tag>.img`, `Image.gz`, `eternals_11.dtb`, 7 built `.ko` modules, and `SHA256SUMS.txt`).
+3. Click **Run workflow** → choose branch `main` → optionally enter:
+   - `version_tag` (e.g., `v1.2`; defaults to `<latest_tag>-<short_sha>`)
+   - `kp_version` (optional `bmax121/KernelPatch` release tag; defaults to `latest`)
+4. Click **Run workflow** and wait for the single build & safety gate job to complete.
+5. Download the `nxtpaper11-boot-<tag>` artifact, which contains:
+   - `nxtpaper11-boot-<tag>-stock.img`
+   - `nxtpaper11-boot-<tag>-apatch.img` (automatically patched when repository secret `APATCH_SUPERKEY` is configured; skipped with a warning otherwise)
+   - `eternals_11.dtb`, `verify_kernel.log`, and `SHA256SUMS.txt`
 
-> Pushing a `v*` tag (e.g. `v1.0`) automatically publishes a GitHub Release with the flashable `boot.img` and `SHA256SUMS.txt` attached.
+> Pushing a `v*` tag (e.g. `v1.2`) automatically publishes a GitHub Release with `stock.img`, `apatch.img` (if `APATCH_SUPERKEY` is set), `eternals_11.dtb`, `verify_kernel.log`, and `SHA256SUMS.txt`.
 
 ---
 
