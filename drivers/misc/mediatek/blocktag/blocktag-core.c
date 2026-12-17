@@ -222,6 +222,9 @@ void mtk_btag_pidlog_commit_bio(struct page_pid_logger *pagelogger,
 	struct page_pid_logger *ppl, tmp;
 	unsigned long idx;
 
+	if (unlikely(!pagelogger || !bvec || !bvec->bv_page))
+		return;
+
 	rcu_read_lock();
 	idx = mtk_btag_pidlog_index(bvec->bv_page);
 	ppl = mtk_btag_pidlog_entry(pagelogger, idx);
@@ -1951,7 +1954,7 @@ static void btag_trace_writeback_dirty_page(void *data,
 
 static int __init mtk_btag_init(void)
 {
-	mtk_btag_enable = true; // default is true
+	mtk_btag_enable = false; /* default off to save RAM & bypass trace hotpath */
 	mtk_btag_init_procfs();
 	mtk_btag_init_memory();
 	mtk_btag_init_pidlogger();
