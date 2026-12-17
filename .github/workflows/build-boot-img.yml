@@ -237,6 +237,7 @@ jobs:
             --tag "${{ github.ref_name }}" \
             --sha256-file "${{ runner.temp }}/release/SHA256SUMS.txt" \
             --asset-dir "${{ runner.temp }}/release" \
+            --include-compare \
             -o "${{ runner.temp }}/release_notes.md"
           cat "${{ runner.temp }}/release_notes.md"
 
@@ -245,7 +246,7 @@ jobs:
         with:
           name: "TCL NXTPAPER 11 Kernel ${{ github.ref_name }}"
           body_path: ${{ runner.temp }}/release_notes.md
-          generate_release_notes: true
+          generate_release_notes: false
           files: |
             ${{ runner.temp }}/release/nxtpaper11-boot-${{ github.ref_name }}-stock.img
             ${{ runner.temp }}/release/eternals_11.dtb

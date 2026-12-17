@@ -12,35 +12,35 @@ changelog:
       - github-actions
 
   categories:
-    - title: "✨ Features & Subsystems"
+    - title: "Bug Fixes"
+      labels:
+        - fix
+        - bug
+        - bugfix
+        - stability
+    - title: "Performance & Memory"
+      labels:
+        - perf
+        - performance
+        - mm
+        - vmalloc
+    - title: "Features & Subsystems"
       labels:
         - feat
         - feature
         - enhancement
         - erofs
         - rekernel
-    - title: "⚡ Performance & Memory (mm/vmalloc)"
-      labels:
-        - perf
-        - performance
-        - mm
-        - vmalloc
-    - title: "🐛 Bug Fixes & Hardware Stability"
-      labels:
-        - fix
-        - bug
-        - bugfix
-        - stability
-    - title: "⚙️ Kernel Config & Networking"
+    - title: "Kernel Configuration"
       labels:
         - config
         - defconfig
         - network
-    - title: "🔧 CI & Build System"
+    - title: "Build & CI"
       labels:
         - ci
         - build
         - workflow
-    - title: "📝 Other Changes"
+    - title: "Other Changes"
       labels:
         - "*"
