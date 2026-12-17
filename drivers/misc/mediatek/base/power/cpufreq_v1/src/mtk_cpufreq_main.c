@@ -1287,10 +1287,12 @@ static int _mt_cpufreq_init(struct cpufreq_policy *policy)
 
 	pd_ret = em_register_perf_domain(policy->cpus, NR_FREQ, &em_cb);
 
-	tag_pr_notice("energy model register result %d\n", pd_ret);
+	if (pd_ret != -EEXIST) {
+		tag_pr_notice("energy model register result %d\n", pd_ret);
 
-	if (pd_ret)
-		tag_pr_notice("energy model regist fail\n");
+		if (pd_ret)
+			tag_pr_notice("energy model regist fail\n");
+	}
 	if (ret)
 		tag_pr_notice("failed to setup frequency table\n");
 

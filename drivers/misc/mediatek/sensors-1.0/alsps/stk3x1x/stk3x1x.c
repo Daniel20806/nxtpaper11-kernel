@@ -3046,6 +3046,7 @@ static struct miscdevice stk3x1x_device = {
 static int stk3x1x_suspend(struct device *dev)
 {
 	struct stk3x1x_priv *obj = dev_get_drvdata(dev);
+	int state;
 	int err = 0;
 
 	APS_FUN();
@@ -3055,18 +3056,28 @@ static int stk3x1x_suspend(struct device *dev)
 		return -EINVAL;
 	}
 
+	state = atomic_read(&obj->state_val);
+	obj->re_enable_als = !!(state & STK_STATE_EN_ALS_MASK);
+	obj->re_enable_ps = !!(state & STK_STATE_EN_PS_MASK);
+
 	atomic_set(&obj->als_suspend, 1);
-	err = stk3x1x_enable_als(obj->client, 0);
-	if (err) {
-		APS_ERR("disable als fail: %d\n", err);
-		return err;
+	if (obj->re_enable_als) {
+		err = stk3x1x_enable_als(obj->client, 0);
+		if (err) {
+			atomic_set(&obj->als_suspend, 0);
+			APS_ERR("disable als fail: %d\n", err);
+			return err;
+		}
 	}
 
 	atomic_set(&obj->ps_suspend, 1);
-	err = stk3x1x_enable_ps(obj->client, 0, 1);
-	if (err) {
-		APS_ERR("disable ps fail: %d\n", err);
-		return err;
+	if (obj->re_enable_ps) {
+		err = stk3x1x_enable_ps(obj->client, 0, 1);
+		if (err) {
+			atomic_set(&obj->ps_suspend, 0);
+			APS_ERR("disable ps fail: %d\n", err);
+			return err;
+		}
 	}
 
 	return 0;
@@ -3075,6 +3086,8 @@ static int stk3x1x_suspend(struct device *dev)
 static int stk3x1x_resume(struct device *dev)
 {
 	struct stk3x1x_priv *obj = dev_get_drvdata(dev);
+	bool re_enable_als;
+	bool re_enable_ps;
 	int err = 0;
 
 	APS_FUN();
@@ -3084,26 +3097,37 @@ static int stk3x1x_resume(struct device *dev)
 		return -EINVAL;
 	}
 
-	err = stk3x1x_init_client(obj->client);
-	if (err) {
-		APS_ERR("initialize client fail!!\n");
-		return err;
-	}
-
-	err = stk3x1x_enable_als(obj->client, 1);
-	if (err) {
-		APS_ERR("enable als fail: %d\n", err);
-		return err;
-	}
+	re_enable_als = obj->re_enable_als;
+	re_enable_ps = obj->re_enable_ps;
+	obj->re_enable_als = false;
+	obj->re_enable_ps = false;
 
 	atomic_set(&obj->als_suspend, 0);
-	err = stk3x1x_enable_ps(obj->client, 1, 1);
-	if (err) {
-		APS_ERR("enable ps fail: %d\n", err);
-		return err;
+	atomic_set(&obj->ps_suspend, 0);
+
+	if (re_enable_als || re_enable_ps) {
+		err = stk3x1x_init_client(obj->client);
+		if (err) {
+			APS_ERR("initialize client fail!!\n");
+			return err;
+		}
 	}
 
-	atomic_set(&obj->ps_suspend, 0);
+	if (re_enable_als) {
+		err = stk3x1x_enable_als(obj->client, 1);
+		if (err) {
+			APS_ERR("enable als fail: %d\n", err);
+			return err;
+		}
+	}
+
+	if (re_enable_ps) {
+		err = stk3x1x_enable_ps(obj->client, 1, 1);
+		if (err) {
+			APS_ERR("enable ps fail: %d\n", err);
+			return err;
+		}
+	}
 
 	return 0;
 }

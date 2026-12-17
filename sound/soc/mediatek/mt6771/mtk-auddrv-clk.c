@@ -204,27 +204,25 @@ static int audio_idle_notify_call(struct notifier_block *nfb,
 	switch (id) {
 	case NOTIFY_DPIDLE_ENTER:
 	case NOTIFY_SOIDLE_ENTER:
-		/* intbus pll -> 26m */
-		if (aud_clk_enable(&aud_clks[CLOCK_MUX_AUDIOINTBUS]))
+		/* intbus pll -> 26m; never printk in atomic idle path */
+		if (!aud_clks[CLOCK_MUX_AUDIOINTBUS].clk_prepare)
+			return NOTIFY_OK;
+		if (clk_enable(aud_clks[CLOCK_MUX_AUDIOINTBUS].clock))
 			return NOTIFY_OK;
 		/* don't use AudDrv_AUDINTBUS_Sel in notify_call */
 		aud_intbus_mux_sel(0);
-
-		if (aud_clks[CLOCK_MUX_AUDIOINTBUS].clk_prepare)
-			clk_disable(aud_clks[CLOCK_MUX_AUDIOINTBUS].clock);
-
+		clk_disable(aud_clks[CLOCK_MUX_AUDIOINTBUS].clock);
 		break;
 	case NOTIFY_DPIDLE_LEAVE:
 	case NOTIFY_SOIDLE_LEAVE:
-		/* Audio Clock: 26m -> pll */
-		if (aud_clk_enable(&aud_clks[CLOCK_MUX_AUDIOINTBUS]))
+		/* Audio Clock: 26m -> pll; never printk in atomic idle path */
+		if (!aud_clks[CLOCK_MUX_AUDIOINTBUS].clk_prepare)
+			return NOTIFY_OK;
+		if (clk_enable(aud_clks[CLOCK_MUX_AUDIOINTBUS].clock))
 			return NOTIFY_OK;
 		/* don't use AudDrv_AUDINTBUS_Sel in notify_call */
 		aud_intbus_mux_sel(1);
-
-		if (aud_clks[CLOCK_MUX_AUDIOINTBUS].clk_prepare)
-			clk_disable(aud_clks[CLOCK_MUX_AUDIOINTBUS].clock);
-
+		clk_disable(aud_clks[CLOCK_MUX_AUDIOINTBUS].clock);
 		break;
 	case NOTIFY_SOIDLE3_ENTER:
 	case NOTIFY_SOIDLE3_LEAVE:
