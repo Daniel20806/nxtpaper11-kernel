@@ -1110,7 +1110,11 @@ struct device {
 	bool			of_node_reused:1;
 	bool			state_synced:1;
 
+#ifdef CONFIG_GENERIC_MSI_IRQ
+	ANDROID_KABI_USE(1, raw_spinlock_t msi_lock);
+#else
 	ANDROID_KABI_RESERVE(1);
+#endif
 	ANDROID_KABI_RESERVE(2);
 	ANDROID_KABI_RESERVE(3);
 	ANDROID_KABI_RESERVE(4);
