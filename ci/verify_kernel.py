@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated CI safety gate for TCL NXTPAPER 11 (eternals_11 / MT8788 / Linux 4.19.191).
+"""Automated CI safety gate for TCL NXTPAPER 11 (eternals_11 / MT8788 / Linux 4.19.325 LTS).
 
 Verifies:
 1. arch/arm64/boot/Image has ZERO [TPIDR_EL0, #40] TLS stack canary accesses

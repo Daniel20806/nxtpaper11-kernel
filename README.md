@@ -1,6 +1,6 @@
 # TCL NXTPAPER 11 (MT8788 / `eternals_11`) Kernel
 
-Production Linux **4.19.191** kernel source tree and automated stock `boot.img` build pipeline for **TCL NXTPAPER 11** (`9466X` / `eternals_11` / MediaTek MT8788 / `mt6771`, ARM64). Includes built-in **Re:Kernel** (async Netlink notifier for NoActive) and `CONFIG_KALLSYMS_ALL=y` for full APatch / KernelPatch compatibility.
+Production Linux **4.19.325** LTS kernel source tree and automated stock `boot.img` build pipeline for **TCL NXTPAPER 11** (`9466X` / `eternals_11` / MediaTek MT8788 / `mt6771`, ARM64). Includes built-in **Re:Kernel** (async Netlink notifier for NoActive) and `CONFIG_KALLSYMS_ALL=y` for full APatch / KernelPatch compatibility.
 
 ## Device Fingerprint
 
@@ -8,7 +8,7 @@ Production Linux **4.19.191** kernel source tree and automated stock `boot.img` 
 | --- | --- |
 | Device / Project | TCL NXTPAPER 11 (`9466X` / `eternals_11`) |
 | SoC / Platform | MediaTek MT8788 (`mt6771`, ARM64) |
-| Kernel Version | Linux `4.19.191` (`eternals_11_defconfig`) |
+| Kernel Version | Linux `4.19.325` LTS (`eternals_11_defconfig`) |
 | Base Device Tree | `arch/arm64/boot/dts/mediatek/eternals_11.dts` (compiled with `DTC_FLAGS="-@"`, compatible with stock `dtbo.img`) |
 | Boot Image Format | Android Boot Image Header v2 (`pagesize=2048`, standalone DTB) |
 
