@@ -16,7 +16,7 @@ import pathlib
 import struct
 import sys
 
-EXPECTED_KERNEL_PREFIX = "4.19.191"
+EXPECTED_KERNEL_PREFIX = "4.19.325"
 EXPECTED_VERMAGIC_SUFFIX = " SMP preempt mod_unload modversions aarch64"
 EXPECTED_THIS_MODULE_SIZE = 0x3C0  # 960 bytes (stock 4.19.191 struct module)
 MIN_SYMVERS_COUNT = 12000
@@ -27,6 +27,7 @@ REQUIRED_SYMS = (
     "down_read",
     "up_read",
     "platform_driver_unregister",
+    "del_timer_sync",
 )
 FDT_MAGIC = b"\xd0\x0d\xfe\xed"
 
